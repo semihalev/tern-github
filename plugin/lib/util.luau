@@ -24,7 +24,7 @@ function M.epoch(iso: any): number?
 	return days * 86400 + tonumber(hh) * 3600 + tonumber(mm) * 60 + tonumber(ss)
 end
 
--- How long ago `t` was, compactly: `now`, `12m`, `5h`, `3d`, `7w`.
+-- How long ago `t` was, compactly: `now`, `12m`, `5h`, `3d`, `2w`, `8mo`, `2y`.
 function M.ago(t: number?): string
 	if not t then
 		return ""
@@ -38,8 +38,12 @@ function M.ago(t: number?): string
 		return s // 3600 .. "h"
 	elseif s < 86400 * 14 then
 		return s // 86400 .. "d"
+	elseif s < 86400 * 30 then
+		return s // (86400 * 7) .. "w"
+	elseif s < 86400 * 365 then
+		return s // (86400 * 30) .. "mo"
 	end
-	return s // (86400 * 7) .. "w"
+	return s // (86400 * 365) .. "y"
 end
 
 -- How long ago `t` was as a phrase: "just now", "12m ago", "3d ago".

@@ -638,7 +638,7 @@ local function inbox_page(state: any, page: any): { any }
 					{ text({ ui.span(n.repo .. (if n.number then " #" .. n.number else ""), "muted") }, { key = "repo" }) },
 					{ ui.span(n.title, if n.unread then "strong" else nil), ui.span(if n.draft then "   Draft" else "", "muted") }
 				),
-				k.trail({ text({ ui.span(n.reason .. "  ·  " .. ago(n.updated), "muted") }, { key = "t" }) }),
+				k.trail({ text({ ui.span(n.reason .. "  ·  " .. since(n.updated), "muted") }, { key = "t" }) }),
 			}))
 		end
 		if #rows == 0 then

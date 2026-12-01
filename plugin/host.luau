@@ -435,7 +435,15 @@ local function load_page(state: any)
 			end
 		elseif page.kind == "run" then
 			if not current_job(page) then
-				page.job = if d.jobs[1] then d.jobs[1].id else nil
+				-- GitHub opens a failed run on the job that broke it.
+				local pick = d.jobs[1]
+				for _, j in d.jobs do
+					if j.state ~= "pass" and j.state ~= "skip" then
+						pick = j
+						break
+					end
+				end
+				page.job = if pick then pick.id else nil
 				page.log = nil
 			end
 		end
@@ -1260,6 +1268,15 @@ local function set_tab(state: any, tab: string)
 	end
 end
 
+-- Leaves the pages for repository tab `tab`, as its tab under a page does.
+local function leave_to_tab(state: any, tab: string)
+	state.pages = {}
+	sync_page(state)
+	state.confirm = nil
+	state.tab = tab
+	load_tab(state, tab)
+end
+
 local function set_list_state(state: any, tab: string, value: string)
 	local L = state.lists[tab]
 	if L.state ~= value then
@@ -1394,6 +1411,8 @@ local function key_page(state: any, key: any, ch: string): boolean?
 		move(state, -10)
 	elseif key.name == "page_down" then
 		move(state, 10)
+	elseif page.kind ~= "pr" and page.kind ~= "inbox" and page.repo == state.repo and (ch == "1" or ch == "2" or ch == "3" or ch == "4") then
+		leave_to_tab(state, views.TABS[tonumber(ch)])
 	elseif page.kind == "releases" then
 		if ch == "n" then
 			release_act(state, "new_release", nil)
@@ -1566,11 +1585,7 @@ local function on_select(state: any, id: string, item: any)
 	item = tostring(item)
 	if id == "main.nav" then
 		if page then
-			state.pages = {}
-			sync_page(state)
-			state.confirm = nil
-			state.tab = item
-			load_tab(state, item)
+			leave_to_tab(state, item)
 		else
 			set_tab(state, item)
 		end
@@ -1778,8 +1793,29 @@ tern.block.define("app", {
 		return if state.repo then "GitHub · " .. state.repo else "GitHub"
 	end,
 
-	view = function(state, _cx)
-		return views.render(state)
+	view = function(state, cx)
+		local v = views.render(state)
+		-- A new place starts at its top, as a GitHub page does; back on a list,
+		-- its selected row shows.
+		local p = state.page
+		local where = if p
+			then tostring(p) .. "|" .. tostring(p.sub)
+			else tostring(state.repo) .. "|" .. state.tab .. "|" .. state.code.path .. "|" .. tostring(state.code.file)
+		if where ~= state.where then
+			local first = state.where == nil
+			state.where = where
+			if not first then
+				local ops = { { "reveal", if p and not (p.kind ~= "inbox" and p.repo == state.repo) then "main.top" else "main.head", "start" } }
+				if not p then
+					local sel = if state.tab == "code" then state.code.sel else state.lists[state.tab].sel
+					if sel then
+						table.insert(ops, { "reveal", views.ROWS[state.tab] .. sel, "nearest" })
+					end
+				end
+				cx:frame(ops)
+			end
+		end
+		return v
 	end,
 
 	key = function(state, key, _cx)

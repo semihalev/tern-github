@@ -934,7 +934,7 @@ function M.notifications(all: boolean, done: (any, any) -> ())
 				repo = repo,
 				kind = kind,
 				title = str(subject.title),
-				reason = (string.gsub(str(n.reason), "_", " ")),
+				reason = (string.gsub(string.gsub(str(n.reason), "_", " "), "^ci ", "CI ")),
 				unread = n.unread == true,
 				updated = epoch(n.updated_at),
 				number = tonumber(string.match(api, "/(%d+)$")),
