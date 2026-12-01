@@ -188,12 +188,21 @@
 	border-color: var(--accent);
 }
 
+/* The page keeps off the pane's sides, as github.com does. Tern's own
+   region rule wins over a plain one, hence !important. */
+.sf-main[data-surface='plugin.github.app'] {
+	padding-left: 10px !important;
+	padding-right: 10px !important;
+}
+
 /* The key legend: a bar of its own under the page, apart from the content
    scrolling above it. */
 .sf-dock[data-surface='plugin.github.app'] {
 	background: var(--page, var(--panel));
 	border-top: 1px solid var(--l2);
 	padding-top: 6px;
+	padding-left: 10px !important;
+	padding-right: 10px !important;
 }
 
 .sf-dock[data-surface='plugin.github.app'] [data-role='gh.legend'] {
