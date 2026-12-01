@@ -1,0 +1,13 @@
+schema = 1
+id = "github"
+name = "GitHub"
+version = "0.1.0"
+description = "Pull requests, issues, Actions runs and your inbox, through the GitHub CLI."
+icon = "merge"
+host = "host.luau"
+window = "window.luau"
+
+[[blocks]]
+id = "app"
+title = "GitHub"
+icon = "merge"
