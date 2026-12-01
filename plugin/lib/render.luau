@@ -220,10 +220,23 @@ local function repo_overlay(state: any): any
 	})
 end
 
+-- The repository tab a page belongs under.
+local PAGE_TAB = { pr = "pulls", issue = "issues", run = "actions", releases = "code" }
+
 function M.render(state: any): any
 	local main
-	if state.page then
-		main = ui.node("col", { gap = "lg" }, pages.view(state, state.page))
+	local page = state.page
+	if page then
+		local kids = {}
+		-- GitHub keeps the repository's head and tabs over its pages.
+		if page.kind ~= "inbox" and page.repo == state.repo then
+			table.insert(kids, repo.head(state))
+			table.insert(kids, repo.nav(state, PAGE_TAB[page.kind]))
+		end
+		for _, n in pages.view(state, page) do
+			table.insert(kids, n)
+		end
+		main = ui.node("col", { gap = "lg" }, kids)
 	else
 		main = ui.node("col", { gap = "lg" }, repo.view(state))
 	end

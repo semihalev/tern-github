@@ -132,3 +132,10 @@
 	align-self: stretch;
 	min-width: 0;
 }
+
+/* Markdown drawn once per appearance (a README with light and dark
+   pictures): only the copy for the shown theme displays. */
+[data-theme='dark'] [data-surface='plugin.github.app'] [data-role='gh.light'],
+[data-theme='light'] [data-surface='plugin.github.app'] [data-role='gh.dark'] {
+	display: none;
+}

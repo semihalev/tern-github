@@ -30,7 +30,13 @@ M.ROWS = {
 local function repo_md(state: any, text: string, dir: string): any
 	local md = mdlinks(text, state.repo, state.code.ref, dir)
 	svgtheme.prefetch(md, state.redraw)
-	return k.md(svgtheme.apply(md))
+	if not svgtheme.themed(md) then
+		return k.md(md)
+	end
+	return ui.node("col", { gap = "none" }, {
+		with(k.md(svgtheme.for_mode(md, "light")), { key = "light", role = "gh.light" }),
+		with(k.md(svgtheme.for_mode(md, "dark")), { key = "dark", role = "gh.dark" }),
+	})
 end
 
 local function wide(state: any): boolean
@@ -79,7 +85,7 @@ function M.head(state: any): any
 	return ui.node("col", { key = "head", gap = "xs" }, kids)
 end
 
-function M.nav(state: any): any
+function M.nav(state: any, active: string?): any
 	local info = state.info
 	local function label(glyph: string, name: string, n: number?): { any }
 		local spans = { oct.span(glyph, "muted"), ui.span(" " .. name) }
@@ -90,7 +96,7 @@ function M.nav(state: any): any
 	end
 	return ui.node("tabs", {
 		key = "nav",
-		active = state.tab,
+		active = active or state.tab,
 		items = {
 			{ id = "code", label = label("code", "Code") },
 			{ id = "issues", label = label("issue_opened", "Issues", info and info.open_issues) },

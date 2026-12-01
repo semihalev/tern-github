@@ -19,7 +19,7 @@ local function wide(state: any): boolean
 end
 
 local function back_button(): any
-	return button("", "back", { icon = "back", keys = { "esc" }, title = "Back", variant = "quiet" })
+	return button("Back", "back", { icon = "back", keys = { "esc" }, variant = "quiet" })
 end
 
 local function browser_button(): any

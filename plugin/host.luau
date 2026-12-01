@@ -1467,7 +1467,15 @@ local function on_select(state: any, id: string, item: any)
 	local page = state.page
 	item = tostring(item)
 	if id == "main.nav" then
-		set_tab(state, item)
+		if page then
+			state.pages = {}
+			sync_page(state)
+			state.confirm = nil
+			state.tab = item
+			load_tab(state, item)
+		else
+			set_tab(state, item)
+		end
 	elseif id == "main.sub" and page then
 		set_sub(state, item)
 	elseif ends(id, ".crumbs") then

@@ -2,7 +2,7 @@
 -- SVG images that switch colors with `prefers-color-scheme` inside them (a
 -- README logo) are drawn by Tern as pictures, which always read as light.
 -- Each one is fetched once and split into a light and a dark copy, shown
--- with a `<picture>` whose dark source Tern picks in the dark appearance.
+-- in the copy of the Markdown drawn for each appearance (see `for_mode`).
 
 local M = {}
 
@@ -56,9 +56,9 @@ local function svg_urls(text: string): { string }
 	local out, seen = {}, {}
 	local function add(url: string)
 		local clean = string.match(url, "^([^#?]+)") or url
-		if string.match(string.lower(clean), "%.svg$") and string.match(url, "^https?://") and not seen[url] then
-			seen[url] = true
-			table.insert(out, url)
+		if string.match(string.lower(clean), "%.svg$") and string.match(clean, "^https?://") and not seen[clean] then
+			seen[clean] = true
+			table.insert(out, clean)
 		end
 	end
 	for url in string.gmatch(text, "<[Ii][Mm][Gg][^>]-%s[Ss][Rr][Cc]%s*=%s*[\"']?([^\"'%s>]+)") do
@@ -95,29 +95,83 @@ function M.prefetch(text: string, ready: () -> ())
 	end
 end
 
--- `text` with each split SVG shown twice, one copy per appearance.
-function M.apply(text: string): string
+local SRC = "([Ss][Rr][Cc]%s*=%s*[\"']?)([^\"'%s>]+)"
+
+-- Which appearance a source is for: "dark", "light" or nil (both).
+local function mode_of(url: string): string?
+	if string.find(url, "#gh-dark-mode-only", 1, true) then
+		return "dark"
+	elseif string.find(url, "#gh-light-mode-only", 1, true) then
+		return "light"
+	end
+	return nil
+end
+
+local function strip(url: string): string
+	return (string.gsub(url, "#gh%-%a+%-mode%-only$", ""))
+end
+
+-- `text` as it reads in appearance `mode` ("light" or "dark"): images for the
+-- other appearance dropped, a <picture> reduced to the source for this one,
+-- and split SVGs pointing at this appearance's copy. Tern shows a block's
+-- Markdown the same in both appearances, so the view draws one copy per
+-- appearance and styles.css hides the other.
+function M.for_mode(text: string, mode: string): string
+	-- <picture>: the <source> whose media names this mode wins over the <img>.
+	text = string.gsub(text, "<[Pp][Ii][Cc][Tt][Uu][Rr][Ee][^>]*>(.-)</[Pp][Ii][Cc][Tt][Uu][Rr][Ee]>", function(inner)
+		local img = string.match(inner, "<[Ii][Mm][Gg][^>]->") or ""
+		for source in string.gmatch(inner, "<[Ss][Oo][Uu][Rr][Cc][Ee][^>]->") do
+			local media = string.match(source, "prefers%-color%-scheme%s*:%s*(%a+)")
+			local srcset = string.match(source, "[Ss][Rr][Cc][Ss][Ee][Tt]%s*=%s*[\"']?([^\"'%s>,]+)")
+			if media == mode and srcset and img ~= "" then
+				return (string.gsub(img, SRC, function(head)
+					return head .. srcset
+				end, 1))
+			end
+		end
+		return img
+	end)
+	-- <img>: drop the other appearance's, use this appearance's SVG copy.
 	text = string.gsub(text, "<[Ii][Mm][Gg][^>]->", function(tag)
 		local url = string.match(tag, "%s[Ss][Rr][Cc]%s*=%s*[\"']?([^\"'%s>]+)")
-		local v = url and cache[url]
-		if type(v) ~= "table" then
+		if not url then
 			return tag
 		end
-		local function swap(uri: string): string
-			return (string.gsub(tag, "([Ss][Rr][Cc]%s*=%s*[\"']?)[^\"'%s>]+", function(head)
-				return head .. uri
-			end, 1))
+		local m = mode_of(url)
+		if m and m ~= mode then
+			return ""
 		end
-		return '<picture><source media="(prefers-color-scheme: dark)" srcset="' .. v.dark .. '">' .. swap(v.light) .. "</picture>"
+		local clean = strip(url)
+		local v = cache[clean]
+		local target = if type(v) == "table" then v[mode] else clean
+		return (string.gsub(tag, SRC, function(head)
+			return head .. target
+		end, 1))
 	end)
+	-- Markdown images, the same way.
 	text = string.gsub(text, "!%[([^%]]*)%]%(([^%)%s]+)%)", function(alt, url)
-		local v = cache[url]
-		if type(v) ~= "table" then
-			return nil
+		local m = mode_of(url)
+		if m and m ~= mode then
+			return ""
 		end
-		return '<picture><source media="(prefers-color-scheme: dark)" srcset="' .. v.dark .. '"><img src="' .. v.light .. '" alt="' .. alt .. '"></picture>'
+		local clean = strip(url)
+		local v = cache[clean]
+		return "![" .. alt .. "](" .. (if type(v) == "table" then v[mode] else clean) .. ")"
 	end)
 	return text
+end
+
+-- Whether `text` reads differently in the two appearances.
+function M.themed(text: string): boolean
+	if string.find(text, "-mode-only", 1, true) or string.find(string.lower(text), "<picture", 1, true) then
+		return true
+	end
+	for url, v in cache do
+		if type(v) == "table" and string.find(text, url, 1, true) then
+			return true
+		end
+	end
+	return false
 end
 
 return M
