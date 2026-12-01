@@ -63,6 +63,9 @@ local function legend_entries(state: any): { any }
 		elseif page.kind == "run" then
 			return { { { "↑", "↓" }, "job" }, { { "l" }, "log" }, { { "f" }, "re-run failed" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" }, { { "esc" }, "back" } }
 		end
+		if page.kind == "releases" then
+			return { { { "↑", "↓" }, "select" }, { { "n" }, "new" }, { { "e" }, "edit" }, { { "⇧P" }, "publish draft" }, { { "⇧X" }, "delete" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" }, { { "esc" }, "back" } }
+		end
 		return { { { "↑", "↓" }, "select" }, { { "⏎" }, "open" }, { { "s" }, "filter" }, { { "m" }, "mark read" }, { { "esc" }, "back" } }
 	end
 	if state.search then
@@ -81,7 +84,7 @@ local function legend_entries(state: any): { any }
 		table.insert(e, { { "s" }, "status" })
 		table.insert(e, { { "w" }, "workflow" })
 	end
-	for _, x in { { { "i" }, "inbox" }, { { "p" }, "repo" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" } } do
+	for _, x in { { { "t" }, "releases" }, { { "i" }, "inbox" }, { { "p" }, "repo" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" } } do
 		table.insert(e, x)
 	end
 	return e
@@ -125,11 +128,40 @@ local function compose_overlay(state: any): any
 		}))
 	elseif m.action == "new_issue" then
 		head, icon, submit, placeholder = "Create new issue", "plus", "Create", "Type your description here… (Markdown)"
-		table.insert(kids, field_node("input", "title", m.title, "Title", m.focus == "title", { variant = "field" }))
+	elseif m.action == "release_new" or m.action == "release_edit" then
+		local new = m.action == "release_new"
+		head, icon, placeholder = if new then "Draft a new release" else "Edit release " .. m.tag, "tag", "Describe this release (Markdown)"
+		submit = if not new then "Update release" elseif m.draft then "Save draft" else "Publish release"
 	else
 		head, icon, submit, placeholder = "Add a comment", "message", "Comment", "Use Markdown to format your comment"
 	end
-	table.insert(kids, field_node("editor", "body", m.body, placeholder, m.focus == "body", { variant = "field", maxLines = 16, min = { h = "8lines" } }))
+	local LABEL = { tag = "Tag, e.g. v1.2.0 (created on publish when missing)", target = "Target branch or commit", title = if m.action == "new_issue" then "Title" else "Release title" }
+	if m.order[1] ~= "body" then
+		local inputs = {}
+		for _, name in m.order do
+			if name ~= "body" then
+				table.insert(inputs, field_node("input", name, m.fields[name], LABEL[name] or name, m.focus == name, {
+					variant = "field",
+					prompt = if m.action ~= "new_issue" then { ui.span(name .. "  ", "muted") } else nil,
+				}))
+			end
+		end
+		for _, n in inputs do
+			table.insert(kids, n)
+		end
+	end
+	table.insert(kids, field_node("editor", "body", m.fields.body, placeholder, m.focus == "body", { variant = "field", maxLines = 16, min = { h = "8lines" } }))
+	if m.action == "release_new" or m.action == "release_edit" then
+		local opts = {}
+		if m.action == "release_new" then
+			table.insert(opts, button("Generate release notes", "gen_notes", { size = "sm", icon = "sparkle", busy = m.generating }))
+		end
+		table.insert(opts, button("Set as a pre-release", "toggle_pre", { size = "sm", variant = "quiet", on = m.prerelease == true }))
+		if m.action == "release_new" then
+			table.insert(opts, button("Save as draft", "toggle_draft", { size = "sm", variant = "quiet", on = m.draft == true }))
+		end
+		table.insert(kids, ui.node("row", { key = "opts", gap = "sm", align = "center", wrap = true }, opts))
+	end
 	if m.problem then
 		table.insert(kids, ui.text({ ui.span(m.problem, "error") }))
 	end

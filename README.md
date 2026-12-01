@@ -22,9 +22,10 @@ Open it from the command palette with **GitHub: open beside** (`alt+shift+cmd+g`
 - **A pull request**: its state, branches and commit count; Conversation (the description, comments, reviews, the merge box with checks, review and conflict state, Squash and merge / merge commit / rebase), Commits by day, Checks (each check's job steps and log beside the list), and Files changed (a file list beside each file's diff). Sidebar: reviewers with their verdicts, assignees, labels, milestone. Review changes opens Comment / Approve / Request changes.
 - **An issue**: description, comments, close or reopen, comment, and the same sidebar. New issue from the Issues tab.
 - **Actions**: runs of all workflows or one (sidebar), all, failed or in progress, each with what triggered it, its branch, age and duration. A run shows its jobs beside the selected job's steps and log (failed steps when it failed, else all of it, the last 400 lines, in color); re-run failed jobs, re-run all, or cancel.
+- **Releases** (`t`, or Releases in the About box): each release with its date, author, tag and target, its notes, Latest, Pre-release and Draft badges, and its assets with sizes and download counts. Draft a new release (tag, target, title, notes, pre-release, draft) with GitHub's generated release notes, edit one, publish a draft, or delete one.
 - **Notifications** (`i`): unread, review requested, your pull requests, or all. Opening a pull request or issue marks it read and shows it here.
 
-An open pull request whose checks are running, or a run in progress, refreshes every 20 seconds; the list in view and the unread count every two minutes. Markdown from GitHub shows shortcodes as emoji and offers no Run buttons on its code blocks.
+An open pull request whose checks are running, or a run in progress, refreshes every 20 seconds; the list in view and the unread count every two minutes. Markdown from GitHub shows shortcodes as emoji and offers no Run buttons on its code blocks; a README's relative images and links point at the repository, and an SVG logo that follows the color scheme follows Tern's.
 
 ## Keys
 
@@ -41,11 +42,13 @@ An open pull request whose checks are running, or a run in progress, refreshes e
 | `m`, `w` | | merge, mark ready |
 | `shift+x` | | close or reopen; cancel a run |
 | `f`, `shift+f`, `l` | | re-run failed jobs, every job; load the log |
+| `t` | releases | |
+| `n`, `e`, `shift+p`, `shift+x` | | new, edit, publish, delete a release |
 | `i` | notifications | |
 | `o` | open on GitHub | open on GitHub |
 | `p`, `r` | switch repository, refresh | refresh |
 
-In a comment box `ctrl+enter` (or `cmd+enter`) sends, `tab` switches the review type, and `esc` cancels.
+In a dialog `ctrl+enter` (or `cmd+enter`) sends, `tab` moves between fields or switches the review type, and `esc` cancels.
 
 ## License
 

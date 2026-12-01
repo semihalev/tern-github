@@ -131,10 +131,14 @@ local function about(state: any): any
 			table.insert(kids, text({ oct.span(f[1], "muted"), ui.span("  " .. f[2], "muted") }, { key = "f" .. i }))
 		end
 	end
+	if not info.release then
+		table.insert(kids, text({ ui.span(" ") }, { key = "gap" }))
+		table.insert(kids, text({ ui.span("Releases", "strong"), ui.span("   No releases published", "muted") }, { key = "relh", actions = { click = "releases" } }))
+	end
 	if info.release then
 		table.insert(kids, text({ ui.span(" ") }, { key = "gap" }))
-		table.insert(kids, text({ ui.span("Releases ", "strong"), ui.span(tostring(info.release_count), "muted") }, { key = "relh" }))
-		table.insert(kids, text({ oct.span("tag", "success"), ui.span("  " .. (if info.release.name ~= "" then info.release.name else info.release.tag), "strong"), ui.span("  Latest", "success") }, { key = "rel" }))
+		table.insert(kids, text({ ui.span("Releases ", "strong"), ui.span(tostring(info.release_count), "muted") }, { key = "relh", actions = { click = "releases" }, title = "All releases (t)" }))
+		table.insert(kids, text({ oct.span("tag", "success"), ui.span("  " .. (if info.release.name ~= "" then info.release.name else info.release.tag), "strong"), ui.span("  Latest", "success") }, { key = "rel", actions = { click = "releases" } }))
 		table.insert(kids, text({ ui.span(ago(info.release.created) .. " ago", "muted") }, { key = "relt" }))
 	end
 	return ui.node("col", { key = "about", role = "gh.side", gap = "sm", min = { w = "28ch" }, max = { w = "36ch" } }, kids)

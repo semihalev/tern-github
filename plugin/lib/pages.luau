@@ -649,6 +649,116 @@ local function inbox_page(state: any, page: any): { any }
 	return out
 end
 
+-- Releases ------------------------------------------------------------------------------
+
+local function size_word(n: number): string
+	if n < 1024 then
+		return n .. " B"
+	elseif n < 1024 * 1024 then
+		return string.format("%.1f KB", n / 1024)
+	elseif n < 1024 * 1024 * 1024 then
+		return string.format("%.1f MB", n / 1024 / 1024)
+	end
+	return string.format("%.2f GB", n / 1024 / 1024 / 1024)
+end
+
+local function release_box(state: any, page: any, r: any): any
+	local selected = page.sel == r.id
+	local head_left = { text({ ui.span(if r.name ~= "" then r.name else r.tag, "title") }, { key = "t" }) }
+	if r.draft then
+		table.insert(head_left, with(ui.badge("Draft", "muted"), { key = "draft" }))
+	elseif r.latest then
+		table.insert(head_left, with(ui.badge("Latest", "success"), { key = "latest" }))
+	end
+	if r.prerelease then
+		table.insert(head_left, with(ui.badge("Pre-release", "warning"), { key = "pre" }))
+	end
+	local acts = {}
+	if r.draft then
+		table.insert(acts, button("Publish release", "publish_release=" .. r.id, { size = "sm", variant = "primary" }))
+	end
+	table.insert(acts, button("Edit", "edit_release=" .. r.id, { size = "sm", icon = "pen", keys = if selected then { "e" } else nil }))
+	table.insert(acts, button("", "delete_release=" .. r.id, { size = "sm", icon = "trash", variant = "quiet", title = "Delete release" }))
+	local head = ui.node("row", { justify = "between", align = "center", wrap = true }, {
+		ui.node("row", { key = "l", gap = "sm", align = "center" }, head_left),
+		ui.node("row", { key = "end", gap = "sm", align = "center" }, acts),
+	})
+	local body = {}
+	table.insert(body, ui.node("col", { key = "notes", role = "gh.comment.body" }, {
+		if r.body ~= "" then k.md(r.body) else text({ ui.span("No release notes.", "muted em") }, { key = "none" }),
+	}))
+	local rows = {}
+	for i, a in r.assets do
+		table.insert(rows, ui.node("row", { key = "a" .. i, role = "gh.row", gap = "md", align = "center" }, {
+			text({ oct.span("file", "muted") }, { key = "ic" }),
+			with(ui.text({ ui.link(a.name, a.url, "strong") }), { key = "n", grow = 1, basis = 0, min = { w = 0 }, truncate = "middle" }),
+			text({ ui.span(size_word(a.size), "muted") }, { key = "s" }),
+			text({ ui.span(k.thousands(a.downloads) .. " downloads", "muted") }, { key = "d" }),
+		}))
+	end
+	local src = "https://github.com/" .. page.repo .. "/archive/refs/tags/" .. r.tag
+	table.insert(rows, ui.node("row", { key = "zip", role = "gh.row", gap = "md", align = "center" }, {
+		text({ oct.span("file", "muted") }, { key = "ic" }),
+		with(ui.text({ ui.link("Source code (zip)", src .. ".zip", "strong") }), { key = "n", grow = 1 }),
+	}))
+	table.insert(rows, ui.node("row", { key = "tgz", role = "gh.row", gap = "md", align = "center" }, {
+		text({ oct.span("file", "muted") }, { key = "ic" }),
+		with(ui.text({ ui.link("Source code (tar.gz)", src .. ".tar.gz", "strong") }), { key = "n", grow = 1 }),
+	}))
+	table.insert(body, k.box("assets", text({ ui.span("Assets ", "strong"), ui.span(tostring(#r.assets + 2), "muted") }), rows))
+	local right = ui.node("col", { key = "box", role = if selected then "gh.relbox.sel" else "gh.relbox", gap = "none", grow = 1, basis = 0, min = { w = 0 } }, {
+		with(head, { key = "head", role = "gh.boxhead" }),
+		ui.node("col", { key = "body", gap = "md", role = "gh.comment.body" }, body),
+	})
+	local meta = ui.node("col", { key = "meta", gap = "sm", min = { w = "18ch" }, max = { w = "22ch" } }, {
+		text({ ui.span(if r.time then os.date("!%b %d", r.time) .. " · " .. ago(r.time) .. " ago" else "", "muted") }, { key = "t" }),
+		ui.node("row", { key = "who", gap = "sm", align = "center" }, {
+			avatars.node(state.cx, r.author, r.avatar, "xs", state.redraw, "av"),
+			text({ ui.span(r.author) }, { key = "n" }),
+		}),
+		text({ oct.span("tag", "muted"), ui.span(" " .. r.tag, "mono") }, { key = "tag" }),
+		text({ oct.span("branch", "muted"), ui.span(" " .. r.target, "mono muted") }, { key = "target" }),
+	})
+	local kids = if wide(state) then { meta, right } else { right }
+	return ui.node(if wide(state) then "row" else "col", {
+		key = "r" .. r.id,
+		role = "gh.relrow",
+		gap = "lg",
+		align = "start",
+		actions = { click = "pick=" .. r.id },
+	}, kids)
+end
+
+local function releases_page(state: any, page: any): { any }
+	local out = { title_row(state, "Releases", nil, {
+		button("Draft a new release", "new_release", { variant = "primary", keys = { "n" } }),
+	}) }
+	if page.problem and not page.rows then
+		table.insert(out, k.error_card("view", page.problem, "main"))
+		return out
+	end
+	if not page.rows then
+		table.insert(out, k.skeleton("view", 8))
+		return out
+	end
+	local kids = {}
+	for _, r in page.rows do
+		table.insert(kids, release_box(state, page, r))
+	end
+	if #kids == 0 then
+		table.insert(kids, ui.node("empty", { key = "empty", icon = "tag", title = "There aren't any releases here", text = "Releases package software for people to download." }, {
+			button("Create a new release", "new_release", { variant = "primary" }),
+		}))
+	end
+	if page.more then
+		table.insert(kids, ui.node("row", { key = "more", justify = "center" }, {
+			button("Load more", "more_releases", { busy = page.more_loading, keys = { "shift", "l" } }),
+		}))
+	end
+	table.insert(out, ui.node("col", { key = "view", gap = "lg" }, kids))
+	return out
+end
+
 function M.view(state: any, page: any): { any }
 	if page.kind == "pr" then
 		return pr_page(state, page)
@@ -656,6 +766,8 @@ function M.view(state: any, page: any): { any }
 		return issue_page(state, page)
 	elseif page.kind == "run" then
 		return run_page(state, page)
+	elseif page.kind == "releases" then
+		return releases_page(state, page)
 	end
 	return inbox_page(state, page)
 end

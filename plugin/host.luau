@@ -392,6 +392,25 @@ local function load_page(state: any)
 		load_inbox(state)
 		return
 	end
+	if page.kind == "releases" then
+		page.loading = true
+		data.releases(page.repo, 1, guard(state, "page", function(r, problem)
+			page.loading = false
+			if problem then
+				page.problem = problem
+				return
+			end
+			page.rows, page.more, page.n, page.problem = r.rows, r.more, 1, nil
+			local found = false
+			for _, x in r.rows do
+				found = found or x.id == page.sel
+			end
+			if not found then
+				page.sel = first_id(r.rows)
+			end
+		end))
+		return
+	end
 	page.loading = true
 	local done = guard(state, "page", function(d, problem)
 		page.loading = false
@@ -546,6 +565,15 @@ local function open_row(state: any, id: string?)
 	end
 end
 
+local function find_release(page: any, id: string?): any
+	for _, r in page.rows or {} do
+		if r.id == id then
+			return r
+		end
+	end
+	return nil
+end
+
 -- The web page of what is in front of the user.
 local function current_url(state: any): string?
 	local page = state.page
@@ -553,6 +581,9 @@ local function current_url(state: any): string?
 	if page then
 		if page.kind == "inbox" then
 			return "https://github.com/notifications"
+		elseif page.kind == "releases" then
+			local r = find_release(page, page.sel)
+			return if r then r.url else "https://github.com/" .. page.repo .. "/releases"
 		end
 		if page.data then
 			if page.kind == "pr" then
@@ -623,9 +654,15 @@ end
 local REVIEW_FLAG = { comment = "--comment", approve = "--approve", changes = "--request-changes" }
 local REVIEW_DONE = { comment = "Review submitted", approve = "Approved", changes = "Changes requested" }
 
+local function focus_field(state: any, name: string)
+	local m = state.modal
+	m.focus = name
+	state.cx:frame({ { "focus", "layer.compose." .. name } })
+end
+
 local function submit_compose(state: any)
 	local m = state.modal
-	local body = m.body.text
+	local body = m.fields.body.text
 	local n = if m.number then tostring(m.number) else nil
 	if m.action == "comment" then
 		if util.trim(body) == "" then
@@ -641,11 +678,10 @@ local function submit_compose(state: any)
 		end
 		mutate(state, "Submitting review…", { "pr", "review", n, "-R", m.repo, REVIEW_FLAG[m.review], "--body-file", "-" }, { stdin = body }, REVIEW_DONE[m.review] .. " on #" .. n)
 	elseif m.action == "new_issue" then
-		local title = util.trim(m.title.text)
+		local title = util.trim(m.fields.title.text)
 		if title == "" then
 			m.problem = "An issue needs a title."
-			m.focus = "title"
-			state.cx:frame({ { "focus", "layer.compose.title" } })
+			focus_field(state, "title")
 			return
 		end
 		mutate(state, "Creating issue…", { "issue", "create", "-R", m.repo, "--title", title, "--body-file", "-" }, { stdin = body }, "Issue created", function(out)
@@ -654,10 +690,45 @@ local function submit_compose(state: any)
 				push_page(state, { kind = "issue", repo = m.repo, number = number })
 			end
 		end)
+	elseif m.action == "release_new" then
+		local tag = util.trim(m.fields.tag.text)
+		if tag == "" then
+			m.problem = "A release needs a tag."
+			focus_field(state, "tag")
+			return
+		end
+		local args = { "release", "create", tag, "-R", m.repo, "--title", util.trim(m.fields.title.text), "--notes-file", "-" }
+		local target = util.trim(m.fields.target.text)
+		if target ~= "" then
+			table.insert(args, "--target")
+			table.insert(args, target)
+		end
+		if m.draft then
+			table.insert(args, "--draft")
+		end
+		if m.prerelease then
+			table.insert(args, "--prerelease")
+		end
+		mutate(state, if m.draft then "Saving draft…" else "Publishing release…", args, { stdin = body }, if m.draft then "Draft saved" else "Release " .. tag .. " published")
+	elseif m.action == "release_edit" then
+		local args = {
+			"release", "edit", m.tag, "-R", m.repo, "--title", util.trim(m.fields.title.text), "--notes-file", "-",
+			"--prerelease=" .. tostring(m.prerelease == true),
+		}
+		mutate(state, "Updating release…", args, { stdin = body }, "Release " .. m.tag .. " updated")
 	end
 end
 
-local function open_compose(state: any, action: string, review: string?)
+local FIELDS = {
+	comment = { "body" },
+	review = { "body" },
+	new_issue = { "title", "body" },
+	release_new = { "tag", "target", "title", "body" },
+	release_edit = { "title", "body" },
+}
+
+-- Opens the writing dialog for `action`; `init` fills fields and flags.
+local function open_compose(state: any, action: string, review: string?, init: any?)
 	local page = state.page
 	local m = {
 		kind = "compose",
@@ -666,10 +737,18 @@ local function open_compose(state: any, action: string, review: string?)
 		repo = if page and page.repo then page.repo else state.repo,
 		number = if page then page.number else nil,
 		page_kind = if page then page.kind else nil,
-		body = util.field(),
-		title = util.field(),
-		focus = if action == "new_issue" then "title" else "body",
+		order = FIELDS[action],
+		fields = {},
 	}
+	for _, name in m.order do
+		m.fields[name] = util.field(init and init[name])
+	end
+	m.focus = m.order[1]
+	for key, v in init or {} do
+		if m.fields[key] == nil then
+			m[key] = v
+		end
+	end
 	if not m.repo then
 		return
 	end
@@ -712,6 +791,85 @@ local function toggle_star(state: any)
 	end))
 end
 
+-- What the Releases page does to release `id` (the selected one when nil).
+local function release_act(state: any, name: string, id: string?)
+	local page = state.page
+	if not page or page.kind ~= "releases" or state.busy then
+		return
+	end
+	local r = find_release(page, id or page.sel)
+	if id then
+		page.sel = id
+	end
+	if name == "new_release" then
+		open_compose(state, "release_new", nil, { target = if state.info then state.info.default_branch else "", prerelease = false, draft = false })
+	elseif name == "more_releases" then
+		if not page.more or page.more_loading then
+			return
+		end
+		page.more_loading = true
+		data.releases(page.repo, (page.n or 1) + 1, guard(state, "more.releases", function(res, problem)
+			page.more_loading = false
+			if problem then
+				state.cx:toast("error", problem.text)
+				return
+			end
+			for _, x in res.rows do
+				table.insert(page.rows, x)
+			end
+			page.n, page.more = (page.n or 1) + 1, res.more
+		end))
+	elseif not r then
+		return
+	elseif name == "edit_release" then
+		open_compose(state, "release_edit", nil, { title = r.name, body = r.body, tag = r.tag, prerelease = r.prerelease })
+	elseif name == "publish_release" and r.draft then
+		mutate(state, "Publishing…", { "release", "edit", r.tag, "-R", page.repo, "--draft=false" }, nil, "Release " .. r.tag .. " published")
+	elseif name == "delete_release" then
+		state.confirm = {
+			kind = "close", text = "Delete release " .. (if r.name ~= "" then r.name else r.tag) .. "?", verb = "Delete release", icon = "trash",
+			sub = "The release and its assets go; the tag " .. r.tag .. " stays.",
+			args = { "release", "delete", r.tag, "-R", page.repo, "--yes" }, busy = "Deleting…", ok = "Release " .. r.tag .. " deleted",
+		}
+	end
+end
+
+local RELEASE_ACTS = { new_release = true, more_releases = true, edit_release = true, publish_release = true, delete_release = true }
+
+-- Buttons of the release dialog that change it without sending it.
+local function compose_act(state: any, name: string): boolean
+	local m = state.modal
+	if not m or m.kind ~= "compose" then
+		return false
+	end
+	if name == "toggle_pre" then
+		m.prerelease = not m.prerelease
+	elseif name == "toggle_draft" then
+		m.draft = not m.draft
+	elseif name == "gen_notes" then
+		local tag = util.trim(m.fields.tag and m.fields.tag.text or "")
+		if tag == "" then
+			m.problem = "Write the tag first; the notes cover the changes since the release before it."
+			return true
+		end
+		m.generating = true
+		data.generate_notes(m.repo, tag, util.trim(m.fields.target and m.fields.target.text or ""), guard(state, "notes", function(notes, problem)
+			m.generating = false
+			if problem then
+				m.problem = problem.text
+				return
+			end
+			m.fields.body = util.field(notes.body)
+			if util.trim(m.fields.title.text) == "" then
+				m.fields.title = util.field(notes.name)
+			end
+		end))
+	else
+		return false
+	end
+	return true
+end
+
 -- Page actions, by the name buttons and keys share.
 local function act(state: any, name: string)
 	local page = state.page
@@ -752,6 +910,10 @@ local function act(state: any, name: string)
 	elseif name == "inbox" then
 		if not (page and page.kind == "inbox") then
 			push_page(state, { kind = "inbox" })
+		end
+	elseif name == "releases" then
+		if state.repo and not (page and page.kind == "releases") then
+			push_page(state, { kind = "releases", repo = state.repo })
 		end
 	elseif name == "star" then
 		toggle_star(state)
@@ -899,6 +1061,13 @@ local function move(state: any, step: number)
 		end
 		return
 	end
+	if page.kind == "releases" then
+		page.sel = move_in(page.rows or {}, page.sel, step)
+		if page.sel then
+			reveal(state, "main.view.r" .. page.sel)
+		end
+		return
+	end
 	if page.kind == "inbox" then
 		local L = state.inbox
 		L.sel = move_in(L.rows or {}, L.sel, step)
@@ -1038,22 +1207,19 @@ local function key_compose(state: any, key: any): boolean?
 		return true
 	end
 	if key.name == "tab" then
-		if m.action == "new_issue" then
-			m.focus = if m.focus == "title" then "body" else "title"
-			state.cx:frame({ { "focus", "layer.compose." .. m.focus } })
-		elseif m.action == "review" then
+		if m.action == "review" then
 			m.review = cycle(REVIEWS, m.review, if key.shift then -1 else 1)
 			m.problem = nil
+		elseif #m.order > 1 then
+			focus_field(state, cycle(m.order, m.focus, if key.shift then -1 else 1))
 		end
 		return true
 	end
-	if m.focus == "title" and key.name == "enter" then
-		m.focus = "body"
-		state.cx:frame({ { "focus", "layer.compose.body" } })
+	if m.focus ~= "body" and key.name == "enter" then
+		focus_field(state, cycle(m.order, m.focus, 1))
 		return true
 	end
-	local f = if m.focus == "title" then m.title else m.body
-	if util.field_key(f, key, m.focus == "body") then
+	if util.field_key(m.fields[m.focus], key, m.focus == "body") then
 		m.problem = nil
 		return true
 	end
@@ -1130,6 +1296,20 @@ local function key_page(state: any, key: any, ch: string): boolean?
 		move(state, -10)
 	elseif key.name == "page_down" then
 		move(state, 10)
+	elseif page.kind == "releases" then
+		if ch == "n" then
+			release_act(state, "new_release", nil)
+		elseif ch == "e" then
+			release_act(state, "edit_release", nil)
+		elseif ch == "P" then
+			release_act(state, "publish_release", nil)
+		elseif ch == "X" then
+			release_act(state, "delete_release", nil)
+		elseif ch == "L" then
+			release_act(state, "more_releases", nil)
+		else
+			return false
+		end
 	elseif page.kind == "inbox" then
 		local L = state.inbox
 		if key.name == "enter" then
@@ -1222,6 +1402,8 @@ local function key_repo_view(state: any, key: any, ch: string): boolean?
 	elseif (tab == "issues" or tab == "pulls") and (ch == "s" or ch == "S") then
 		local L = state.lists[tab]
 		set_list_state(state, tab, if L.state == "open" then "closed" else "open")
+	elseif ch == "t" then
+		act(state, "releases")
 	elseif tab == "issues" and ch == "n" then
 		act(state, "new_issue")
 	elseif (tab == "issues" or tab == "pulls") and ch == "L" then
@@ -1349,6 +1531,8 @@ local function on_action(state: any, ev: any, cx: any)
 		local page = state.page
 		if page and page.kind == "inbox" then
 			state.inbox.sel = id
+		elseif page and page.kind == "releases" then
+			page.sel = id
 		elseif page and page.kind == "pr" then
 			page.commit = id
 		elseif not page and state.tab == "code" then
@@ -1359,6 +1543,10 @@ local function on_action(state: any, ev: any, cx: any)
 		if name == "open" then
 			open_row(state, id)
 		end
+	elseif RELEASE_ACTS[name] then
+		release_act(state, name, if value ~= nil then tostring(value) else nil)
+	elseif compose_act(state, name) then
+		return
 	elseif name == "state" then
 		set_list_state(state, state.tab, tostring(value))
 	elseif name == "sub" and state.page then
@@ -1476,6 +1664,8 @@ tern.block.define("app", {
 		if page then
 			if page.kind == "inbox" then
 				return "Notifications"
+			elseif page.kind == "releases" then
+				return "Releases · " .. page.repo
 			elseif page.kind == "run" then
 				return "Run · " .. (if page.data then page.data.workflow else page.id)
 			end
@@ -1535,10 +1725,12 @@ tern.block.define("app", {
 				local f
 				if m.kind == "repo" then
 					f = m.query
-				elseif ends(id, ".title") then
-					f, m.focus = m.title, "title"
 				else
-					f, m.focus = m.body, "body"
+					local name = string.match(id, "%.([%w_]+)$")
+					if name and m.fields[name] then
+						m.focus = name
+					end
+					f = m.fields[m.focus]
 				end
 				if util.field_edit(f, ev) and m.kind == "repo" then
 					repo_matches(state)
@@ -1550,7 +1742,10 @@ tern.block.define("app", {
 		end
 		if ev.ev == "focus" then
 			if state.modal and state.modal.kind == "compose" then
-				state.modal.focus = if ends(id, ".title") then "title" else "body"
+				local name = string.match(id, "%.([%w_]+)$")
+				if name and state.modal.fields[name] then
+					state.modal.focus = name
+				end
 				cx:frame({ { "focus", id } })
 			elseif not state.modal and ends(id, ".bar.q.q") then
 				begin_search(state)

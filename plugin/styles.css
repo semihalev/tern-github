@@ -110,3 +110,25 @@
 [data-surface='plugin.github.app'] [data-role='gh.btn.on'] .sf-t-icon {
 	color: light-dark(#eac54f, #e3b341);
 }
+
+/* A release: a framed box, ringed in the accent while selected. */
+.sf-main[data-surface='plugin.github.app'] [data-role^='gh.relbox'] {
+	border: 1px solid var(--l2);
+	border-radius: var(--r-card);
+	overflow: hidden;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role^='gh.relbox'] > * {
+	align-self: stretch;
+	box-sizing: border-box;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.relbox.sel'] {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.relrow'] {
+	align-self: stretch;
+	min-width: 0;
+}

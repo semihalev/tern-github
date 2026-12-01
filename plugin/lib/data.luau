@@ -807,6 +807,65 @@ function M.job_log(repo: string, job: string, failed: boolean, done: (any, any) 
 	end)
 end
 
+-- Releases ----------------------------------------------------------------------
+
+-- One page (10) of releases, newest first, with which one is Latest.
+function M.releases(repo: string, page: number, done: (any, any) -> ())
+	gh.json({ "api", "repos/" .. repo .. "/releases?per_page=10&page=" .. page }, nil, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local rows = {}
+		for _, r in list(d) do
+			local assets = {}
+			for _, a in list(r.assets) do
+				table.insert(assets, {
+					name = str(a.name),
+					size = tonumber(a.size) or 0,
+					downloads = tonumber(a.download_count) or 0,
+					url = str(a.browser_download_url),
+				})
+			end
+			table.insert(rows, {
+				id = tostring(r.id),
+				tag = str(r.tag_name),
+				name = str(r.name),
+				body = str(r.body),
+				draft = r.draft == true,
+				prerelease = r.prerelease == true,
+				author = login(r.author),
+				avatar = if type(r.author) == "table" then str(r.author.avatar_url) else nil,
+				time = epoch(r.published_at) or epoch(r.created_at),
+				target = str(r.target_commitish),
+				url = str(r.html_url),
+				assets = assets,
+			})
+		end
+		gh.json({ "api", "repos/" .. repo .. "/releases/latest" }, nil, function(latest, _)
+			local latest_id = if type(latest) == "table" and latest.id then tostring(latest.id) else nil
+			for _, r in rows do
+				r.latest = r.id == latest_id
+			end
+			done({ rows = rows, more = #rows == 10 }, nil)
+		end)
+	end)
+end
+
+-- GitHub's generated release notes for `tag` at `target`: { name, body }.
+function M.generate_notes(repo: string, tag: string, target: string, done: (any, any) -> ())
+	local args = { "api", "-X", "POST", "repos/" .. repo .. "/releases/generate-notes", "-f", "tag_name=" .. tag }
+	if target ~= "" then
+		table.insert(args, "-f")
+		table.insert(args, "target_commitish=" .. target)
+	end
+	gh.json(args, nil, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		done({ name = str(d.name), body = str(d.body) }, nil)
+	end)
+end
+
 -- Inbox -------------------------------------------------------------------------
 
 -- The web page of a notification's subject, from its API url.
