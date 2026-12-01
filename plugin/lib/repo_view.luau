@@ -6,6 +6,8 @@ local util = require("./util")
 local oct = require("./oct")
 local avatars = require("./avatars")
 local k = require("./ui")
+local mdlinks = require("./mdlinks")
+local svgtheme = require("./svgtheme")
 
 local ui = tern.ui
 local M = {}
@@ -22,6 +24,14 @@ M.ROWS = {
 	pulls = "main.view.list.r",
 	actions = "main.view.runs.list.r",
 }
+
+-- A repository Markdown file as GitHub draws it: relative paths resolved, and
+-- SVGs that follow the color scheme split per appearance.
+local function repo_md(state: any, text: string, dir: string): any
+	local md = mdlinks(text, state.repo, state.code.ref, dir)
+	svgtheme.prefetch(md, state.redraw)
+	return k.md(svgtheme.apply(md))
+end
 
 local function wide(state: any): boolean
 	return (state.cx.cols or 0) >= 120
@@ -53,7 +63,7 @@ function M.head(state: any): any
 	table.insert(right, k.ghbutton("bell", "bell", "Inbox", if unread > 0 then tostring(unread) else nil, "inbox", "Notifications (i)"))
 	if info then
 		table.insert(right, k.ghbutton("fork", "fork", "Fork", k.count(info.forks), "fork", "Fork on GitHub"))
-		table.insert(right, k.ghbutton("star", if info.starred then "star_fill" else "star", if info.starred then "Starred" else "Star", k.count(info.stars), "star", "Star or unstar"))
+		table.insert(right, k.ghbutton("star", if info.starred then "star_fill" else "star", if info.starred then "Starred" else "Star", k.count(info.stars), "star", "Star or unstar", info.starred))
 	end
 	table.insert(right, button("", "repo", { icon = "search", keys = { "p" }, title = "Switch repository", variant = "quiet" }))
 	table.insert(right, button("", "refresh", { icon = "repeat", keys = { "r" }, title = "Refresh", variant = "quiet" }))
@@ -105,7 +115,7 @@ local function about(state: any): any
 	if #info.topics > 0 then
 		local chips = {}
 		for i, t in info.topics do
-			table.insert(chips, with(ui.badge(t, "info"), { key = "t" .. i }))
+			table.insert(chips, k.pill(t, "blue", "t" .. i))
 		end
 		table.insert(kids, ui.node("row", { key = "topics", gap = "xs", wrap = true }, chips))
 	end
@@ -206,7 +216,7 @@ local function files_box(state: any): any
 		local last = d and d.last[e.path]
 		local id = tostring(i)
 		table.insert(rows, k.row(id, code.sel == id, {
-			k.lead(if e.dir or e.submodule then "dir" else "file", if e.dir then "info" else "muted"),
+			k.lead(if e.dir or e.submodule then "dir" else "file", if e.dir or e.submodule then "blue" else "muted"),
 			ui.node("row", { key = "main", gap = "md", grow = 1, basis = 0, min = { w = 0 }, align = "center" }, {
 				with(ui.text({ ui.span(e.name, if e.dir then "strong" else nil) }), { key = "n", basis = 0.32, grow = 0, shrink = 0, min = { w = 0 }, truncate = "middle" }),
 				with(ui.text({ ui.span(if last then last.message else "", "muted") }), { key = "m", grow = 1, basis = 0, min = { w = 0 }, truncate = "end" }),
@@ -271,7 +281,7 @@ local function file_view(state: any): any
 	elseif b.truncated or not b.text then
 		table.insert(kids, text({ ui.span("This file is too large to show here; open it in the browser (o).", "muted") }, { key = "body", role = "gh.comment.body" }))
 	elseif lang_of(f.path) == "markdown" then
-		table.insert(kids, ui.node("col", { key = "body", role = "gh.comment.body" }, { k.md(b.text) }))
+		table.insert(kids, ui.node("col", { key = "body", role = "gh.comment.body" }, { repo_md(state, b.text, string.match(f.path, "^(.*)/[^/]+$") or "") }))
 	else
 		table.insert(kids, with(ui.code(b.text, lang_of(f.path), 1), { key = "body" }))
 	end
@@ -307,7 +317,7 @@ local function code_view(state: any): any
 		local d = code.details
 		if d and d.readme then
 			table.insert(left, k.box("readme", text({ oct.span("book", "muted"), ui.span("  " .. (d.readme_name or "README"), "strong") }), {
-				ui.node("col", { key = "body", role = "gh.comment.body" }, { k.md(d.readme) }),
+				ui.node("col", { key = "body", role = "gh.comment.body" }, { repo_md(state, d.readme, code.path) }),
 			}))
 		end
 	end

@@ -35,12 +35,12 @@ function M.text(spans: { any }, props: { [string]: any }?): any
 end
 
 -- A GitHub-style button with an octicon: `glyph`, `label` and a count chip.
-function M.ghbutton(key: string, glyph: string, label: string, count: string?, act: string, title: string?): any
-	local spans = { oct.span(glyph, "muted"), ui.span(" " .. label) }
+function M.ghbutton(key: string, glyph: string, label: string, count: string?, act: string, title: string?, on: boolean?): any
+	local spans = { oct.span(glyph, if on then nil else "muted"), ui.span(" " .. label) }
 	if count then
 		table.insert(spans, ui.span("  " .. count, "strong"))
 	end
-	return M.text(spans, { key = key, role = "gh.btn", actions = { click = act }, title = title })
+	return M.text(spans, { key = key, role = if on then "gh.btn.on" else "gh.btn", actions = { click = act }, title = title })
 end
 
 function M.legend(entries: { { any } }): any
@@ -142,17 +142,36 @@ function M.tone_of_hex(hex: string): string
 	elseif h < 170 then
 		return "success"
 	elseif h < 255 then
-		return "info"
+		return "blue"
 	end
-	return "pending"
+	return "done"
 end
 
 function M.label_badges(labels: { any }, key: string?): { any }
 	local out = {}
 	for i, l in labels do
-		table.insert(out, with(ui.badge(l.name, M.tone_of_hex(l.color)), { key = (key or "l") .. i }))
+		table.insert(out, M.pill(l.name, M.tone_of_hex(l.color), (key or "l") .. i))
 	end
 	return out
+end
+
+-- GitHub's own colors that no Tern tone carries: "done" (merged, completed)
+-- is GitHub's purple, "blue" its folder and topic blue; styles.css paints
+-- them by role.
+local PAINT = { done = "gh.done", blue = "gh.blue" }
+
+-- The span token and node role that draw `tone`.
+function M.paint(tone: string?): (string?, string?)
+	if tone and PAINT[tone] then
+		return nil, PAINT[tone]
+	end
+	return tone, nil
+end
+
+-- A state pill in `tone`, GitHub's colors included.
+function M.pill(word: string, tone: string, key: string?): any
+	local t, role = M.paint(tone)
+	return with(ui.badge(word, t or "accent"), { key = key or "pill", role = role })
 end
 
 -- State icons -------------------------------------------------------------------
@@ -161,7 +180,7 @@ end
 function M.state_icon(row: any): (string, string)
 	if row.pr or row.kind == "pr" then
 		if row.state == "MERGED" then
-			return "merge", "pending"
+			return "merge", "done"
 		elseif row.state == "CLOSED" then
 			return "pr_closed", "error"
 		elseif row.draft then
@@ -174,7 +193,7 @@ function M.state_icon(row: any): (string, string)
 	elseif row.reason == "NOT_PLANNED" then
 		return "skip", "muted"
 	end
-	return "issue_closed", "pending"
+	return "issue_closed", "done"
 end
 
 local CI_GLYPH = { pass = { "check", "success" }, fail = { "x", "error" }, pending = { "dot", "warning" } }
@@ -233,7 +252,8 @@ end
 
 -- An octicon as the leading column of a row.
 function M.lead(glyph: string, tone: string?): any
-	return M.text({ oct.span(glyph, tone) }, { key = "ic" })
+	local t, role = M.paint(tone)
+	return M.text({ oct.span(glyph, t) }, { key = "ic", role = role })
 end
 
 -- A row's main column: a first line of nodes and a muted second line.
@@ -271,11 +291,7 @@ end
 
 -- A timeline event line: an octicon, the actor and what happened.
 function M.event(key: string, glyph: string, tone: string, spans: { any }): any
-	local all = { oct.span(glyph, tone), ui.span("  ") }
-	for _, s in spans do
-		table.insert(all, s)
-	end
-	return M.text(all, { key = key })
+	return ui.node("row", { key = key, gap = "sm", align = "center" }, { M.lead(glyph, tone), M.text(spans, { key = "t" }) })
 end
 
 -- Sidebar ---------------------------------------------------------------------------

@@ -49,7 +49,7 @@ end
 
 -- A state pill: a filled badge with GitHub's word.
 local function pill(word: string, tone: string): any
-	return with(ui.badge(word, tone), { key = "pill" })
+	return k.pill(word, tone)
 end
 
 -- The job panel, shared by a run page and a pull request's Checks tab ----------------
@@ -170,7 +170,7 @@ local function merge_box(state: any, d: any): any
 	if d.state == "MERGED" then
 		return k.box("merge", nil, {
 			ui.node("row", { key = "m", role = "gh.row", gap = "md", align = "center" }, {
-				k.lead("merge", "pending"),
+				k.lead("merge", "done"),
 				k.main({ text({ ui.span("Pull request successfully merged and closed", "strong") }, { key = "t" }) }, {
 					ui.span((if d.merged_by then d.merged_by .. " merged this " else "Merged ") .. ago(d.merged) .. " ago.", "muted"),
 				}),
@@ -254,7 +254,12 @@ local function merge_box(state: any, d: any): any
 	return k.box("merge", nil, rows)
 end
 
-local function add_comment(state: any, d: any, close_label: string): any
+local function add_comment(state: any, d: any, close_label: string?): any
+	local btns = {}
+	if close_label then
+		table.insert(btns, button(close_label, if d.state == "OPEN" then "close" else "reopen", { keys = { "shift", "x" }, variant = "quiet" }))
+	end
+	table.insert(btns, button("Comment", "comment", { keys = { "c" } }))
 	return ui.node("col", { key = "add", gap = "sm", role = "gh.add" }, {
 		ui.node("editor", {
 			key = "fake",
@@ -265,10 +270,7 @@ local function add_comment(state: any, d: any, close_label: string): any
 			min = { h = "3lines" },
 			actions = { click = "comment" },
 		}),
-		ui.node("row", { key = "btns", gap = "sm", justify = "end" }, {
-			button(close_label, if d.state == "OPEN" then "close" else "reopen", { keys = { "shift", "x" }, variant = "quiet" }),
-			button("Comment", "comment", { keys = { "c" } }),
-		}),
+		ui.node("row", { key = "btns", gap = "sm", justify = "end" }, btns),
 	})
 end
 
@@ -276,7 +278,7 @@ local function conversation(state: any, page: any): any
 	local d = page.data
 	local tl = timeline(state, d, { author = d.author, body = d.body, time = d.created, role = nil })
 	table.insert(tl, merge_box(state, d))
-	table.insert(tl, add_comment(state, d, if d.state == "OPEN" then "Close pull request" else "Reopen pull request"))
+	table.insert(tl, add_comment(state, d, if d.state == "OPEN" then "Close pull request" elseif d.state == "CLOSED" then "Reopen pull request" else nil))
 	local left = ui.node("col", { key = "tl", gap = "md", grow = 1, basis = 0, min = { w = 0 } }, tl)
 	if wide(state) then
 		return ui.node("row", { key = "view", gap = "lg", align = "start" }, { left, sidebar(state, d) })
@@ -446,7 +448,7 @@ local function pr_page(state: any, page: any): { any }
 	end
 	local word, tone
 	if d.state == "MERGED" then
-		word, tone = "Merged", "pending"
+		word, tone = "Merged", "done"
 	elseif d.state == "CLOSED" then
 		word, tone = "Closed", "error"
 	elseif d.draft then
@@ -506,7 +508,7 @@ local function issue_page(state: any, page: any): { any }
 	elseif d.reason == "NOT_PLANNED" then
 		word, tone = "Closed as not planned", "muted"
 	else
-		word, tone = "Closed", "pending"
+		word, tone = "Closed", "done"
 	end
 	table.insert(out, ui.node("row", { key = "state", gap = "sm", align = "center", wrap = true }, {
 		pill(word, tone),
@@ -517,7 +519,7 @@ local function issue_page(state: any, page: any): { any }
 		table.insert(tl, k.comment(state, "c" .. i, t))
 	end
 	if d.state ~= "OPEN" and d.closed then
-		local g = if d.reason == "NOT_PLANNED" then { "skip", "muted", "closed this as not planned" } else { "issue_closed", "pending", "closed this as completed" }
+		local g = if d.reason == "NOT_PLANNED" then { "skip", "muted", "closed this as not planned" } else { "issue_closed", "done", "closed this as completed" }
 		table.insert(tl, k.event("closed", g[1], g[2], { ui.span(g[3] .. " " .. ago(d.closed) .. " ago", "muted") }))
 	end
 	table.insert(tl, add_comment(state, d, if d.state == "OPEN" then "Close issue" else "Reopen issue"))
