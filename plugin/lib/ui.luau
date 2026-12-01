@@ -239,14 +239,14 @@ function M.box(key: string, head: any?, rows: { any }, props: { [string]: any }?
 	return ui.node("col", p, kids)
 end
 
--- One row of a box: a click selects `id`, a double click opens it.
+-- One row of a box: a click opens `id`, as a link on GitHub does.
 function M.row(id: string, selected: boolean, kids: { any }): any
 	return ui.node("row", {
 		key = "r" .. id,
 		role = if selected then "gh.row.sel" else "gh.row",
 		align = "start",
 		gap = "md",
-		actions = { click = "pick=" .. id, dblclick = "open=" .. id },
+		actions = { click = "open=" .. id },
 	}, kids)
 end
 
