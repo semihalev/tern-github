@@ -166,3 +166,16 @@
 .sf-main[data-surface='plugin.github.app'] [data-role='gh.search']:hover {
 	border-color: var(--accent);
 }
+
+/* The key legend: a bar of its own under the page, apart from the content
+   scrolling above it. */
+.sf-dock[data-surface='plugin.github.app'] {
+	background: var(--page, var(--panel));
+	border-top: 1px solid var(--l2);
+	padding-top: 6px;
+}
+
+.sf-dock[data-surface='plugin.github.app'] [data-role='gh.legend'] {
+	font-size: 11.5px;
+	line-height: 20px;
+}

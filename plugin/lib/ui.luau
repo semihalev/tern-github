@@ -51,7 +51,7 @@ function M.legend(entries: { { any } }): any
 		end
 		table.insert(spans, ui.span(" " .. e[2] .. "   ", "muted"))
 	end
-	return with(ui.text(spans), { key = "keys" })
+	return with(ui.text(spans), { key = "keys", role = "gh.legend" })
 end
 
 -- `s` cut to `n` characters with an ellipsis.
