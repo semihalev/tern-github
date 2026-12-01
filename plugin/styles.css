@@ -7,6 +7,17 @@
 	gap: 0;
 }
 
+/* The merge box: not clipped, so its method menu shows whole. */
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.box.open'] {
+	border: 1px solid var(--l2);
+	border-radius: var(--r-card);
+	gap: 0;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.box.open'] > :last-child {
+	border-radius: 0 0 var(--r-card) var(--r-card);
+}
+
 .sf-main[data-surface='plugin.github.app'] [data-role='gh.boxhead'] {
 	background: var(--l1);
 	padding: 8px 14px;
@@ -15,6 +26,7 @@
 }
 
 .sf-main[data-surface='plugin.github.app'] [data-role='gh.box'] > *,
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.box.open'] > *,
 .sf-main[data-surface='plugin.github.app'] [data-role='gh.comment'] > *,
 .sf-main[data-surface='plugin.github.app'] [data-role='gh.add'] > * {
 	align-self: stretch;

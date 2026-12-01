@@ -186,13 +186,13 @@ local function load_list(state: any, tab: string)
 				L.workflows = w or {}
 			end))
 		end
-		data.runs(state.repo, L.workflow, L.status, guard(state, "list.actions", function(rows, problem)
+		data.runs(state.repo, L.workflow, L.status, guard(state, "list.actions", function(rows, problem, total)
 			L.loading = false
 			if problem then
 				L.problem = problem
 				return
 			end
-			L.rows, L.problem, L.fetched = rows, nil, os.time()
+			L.rows, L.total, L.problem, L.fetched = rows, total, nil, os.time()
 			local found = false
 			for _, r in rows do
 				found = found or r.id == L.sel

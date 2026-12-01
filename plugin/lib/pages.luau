@@ -239,11 +239,12 @@ local function merge_box(state: any, d: any): any
 		ui.node("select", {
 			key = "method",
 			variant = "quiet",
+			label = "Method",
 			value = method,
 			options = {
-				{ value = "squash", label = "Squash and merge" },
-				{ value = "merge", label = "Create a merge commit" },
-				{ value = "rebase", label = "Rebase and merge" },
+				{ value = "squash", label = "Squash", detail = "1 commit" },
+				{ value = "merge", label = "Merge commit", detail = "all commits" },
+				{ value = "rebase", label = "Rebase", detail = "onto base" },
 			},
 		}),
 	}
@@ -251,7 +252,8 @@ local function merge_box(state: any, d: any): any
 		table.insert(act, button("Ready for review", "ready", { keys = { "w" } }))
 	end
 	table.insert(rows, ui.node("row", { key = "act", role = "gh.row", gap = "sm", align = "center" }, act))
-	return k.box("merge", nil, rows)
+	-- Unclipped, so the method menu can hang out of the box.
+	return k.box("merge", nil, rows, { role = "gh.box.open" })
 end
 
 local function add_comment(state: any, d: any, close_label: string?): any

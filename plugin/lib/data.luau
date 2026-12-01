@@ -657,7 +657,7 @@ local EVENT_WORD = {
 
 -- Workflow runs, newest first: all of them or one workflow's, and `status`
 -- "" (any), "failure" or "in_progress".
-function M.runs(repo: string, workflow: string?, status: string, done: (any, any) -> ())
+function M.runs(repo: string, workflow: string?, status: string, done: (any, any, any) -> ())
 	local path = if workflow then "repos/" .. repo .. "/actions/workflows/" .. workflow .. "/runs" else "repos/" .. repo .. "/actions/runs"
 	path ..= "?per_page=50" .. (if status ~= "" then "&status=" .. status else "")
 	gh.json({ "api", path }, nil, function(d, problem)
@@ -697,7 +697,7 @@ function M.runs(repo: string, workflow: string?, status: string, done: (any, any
 				url = str(r.html_url),
 			})
 		end
-		done(rows, nil)
+		done(rows, nil, if type(d) == "table" then tonumber(d.total_count) else nil)
 	end)
 end
 

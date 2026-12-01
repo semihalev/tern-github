@@ -410,7 +410,6 @@ local function search_bar(state: any, L: any, kind: string): any
 		key = "q",
 		text = if f then f.text else L.query,
 		cursor = if f then f.cursor else nil,
-		placeholder = "Filter: label:bug author:@me sort:updated-desc …",
 		icon = "search",
 		keys = if editing then nil else { "/" },
 		variant = "field",
@@ -497,7 +496,7 @@ local function runs_view(state: any): any
 		end
 	end
 	local head = ui.node("row", { justify = "between", align = "center" }, {
-		text({ ui.span(if L.rows then k.plural(#L.rows, "workflow run") .. (if #L.rows == 50 then "+" else "") else "Workflow runs", "strong") }, { key = "n" }),
+		text({ ui.span(if L.rows then k.plural(L.total or #L.rows, "workflow run") else "Workflow runs", "strong") }, { key = "n" }),
 		ui.node("tabs", {
 			key = "status",
 			variant = "segmented",
