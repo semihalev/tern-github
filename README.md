@@ -4,6 +4,11 @@ GitHub in a [Tern](https://stencil.so/tern) pane, laid out the way github.com la
 
 Everything goes through the [GitHub CLI](https://cli.github.com) on the machine that runs your panes. The plugin never sees a token: `gh` keeps it.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/code-dark.png">
+  <img src="docs/screenshots/code-light.png" alt="The Code tab of a repository in a Tern pane: the head with Search or jump to, Inbox, Fork, Star and Open on GitHub, the tabs, the file list with each file's latest commit, the README and the About box" width="100%">
+</picture>
+
 ## Install
 
 Install `gh` where your panes run and sign in with `gh auth login`, then:
