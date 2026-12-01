@@ -61,7 +61,9 @@
 .sf-main[data-surface='plugin.github.app'] [data-role^='gh.btn'] {
 	border: 1px solid var(--l2);
 	border-radius: var(--r-ctl);
-	padding: 2px 10px;
+	font-size: 12px;
+	line-height: 20px;
+	padding: 1px 10px;
 	background: var(--l1);
 	white-space: nowrap;
 }
@@ -102,8 +104,8 @@
 }
 
 [data-surface='plugin.github.app'] [data-role^='gh.btn'] .sf-t-icon {
-	font-size: 0.85em;
-	vertical-align: 0.1em;
+	font-size: 0.95em;
+	vertical-align: 0.05em;
 }
 
 /* A starred repository's star, in GitHub's star yellow. */
