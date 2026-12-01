@@ -511,6 +511,139 @@ local function set_repo(state: any, repo: string)
 	end
 end
 
+-- The picker's rows for its query: the repository the text names, then the
+-- recent ones, yours, and GitHub's search results that match.
+local function repo_matches(state: any)
+	local m = state.modal
+	local text = util.trim(m.query.text)
+	local q = string.lower(text)
+	local items, seen = {}, {}
+	local function add(row: any, source: string)
+		local key = string.lower(row.repo)
+		if row.repo == "" or seen[key] then
+			return
+		end
+		seen[key] = true
+		table.insert(items, { repo = row.repo, description = row.description or "", stars = row.stars, private = row.private, source = source })
+	end
+	local function matches(row: any): boolean
+		return q == "" or string.find(string.lower(row.repo), q, 1, true) ~= nil
+			or string.find(string.lower(row.description or ""), q, 1, true) ~= nil
+	end
+	local parsed = util.parse_repo(text)
+	if parsed then
+		add({ repo = parsed }, "open")
+	end
+	for _, r in state.recent do
+		if matches({ repo = r }) then
+			add({ repo = r }, "recent")
+		end
+	end
+	for _, r in state.my_repos or {} do
+		if matches(r) then
+			add(r, "yours")
+		end
+	end
+	if m.results and m.results_q == q then
+		for _, r in m.results do
+			add(r, "search")
+		end
+	end
+	m.matches = items
+	m.index = math.clamp(m.index or 1, 1, math.max(1, #items))
+end
+
+-- After the query changes: rows at once, GitHub's search once typing pauses.
+local function repo_query_changed(state: any)
+	local m = state.modal
+	m.index = 1
+	repo_matches(state)
+	if m.timer then
+		m.timer:cancel()
+		m.timer = nil
+	end
+	local q = util.trim(m.query.text)
+	if #q < 2 or string.find(q, "/", 1, true) then
+		return
+	end
+	m.timer = tern.timer(400, function()
+		m.timer = nil
+		if state.modal ~= m or not alive(state) then
+			return
+		end
+		m.searching = true
+		state.cx:render()
+		data.search_repos(q, guard(state, "reposearch", function(rows, _)
+			m.searching = false
+			if state.modal ~= m then
+				return
+			end
+			m.results, m.results_q = rows or {}, string.lower(q)
+			repo_matches(state)
+		end))
+	end)
+end
+
+local function open_repo_picker(state: any)
+	state.modal = { kind = "repo", query = util.field(), matches = {}, index = 1 }
+	repo_matches(state)
+	if not state.my_repos then
+		data.my_repos(guard(state, "myrepos", function(rows, _)
+			state.my_repos = rows or {}
+			if state.modal and state.modal.kind == "repo" then
+				repo_matches(state)
+			end
+		end))
+	end
+	state.cx:frame({ { "focus", "layer.repo.query" } })
+end
+
+local function pick_repo(state: any, i: number?)
+	local m = state.modal
+	local row = m.matches[i or m.index]
+	local repo = (row and row.repo) or util.parse_repo(m.query.text)
+	if not repo then
+		return
+	end
+	if m.timer then
+		m.timer:cancel()
+	end
+	state.modal = nil
+	set_repo(state, repo)
+	-- A pasted link to a pull request, issue, run or the releases opens it.
+	if row and row.source == "open" then
+		local kind, id = util.parse_page(m.query.text)
+		if kind == "pr" or kind == "issue" then
+			push_page(state, { kind = kind, repo = repo, number = tonumber(id) })
+		elseif kind == "run" then
+			push_page(state, { kind = "run", repo = repo, id = id })
+		elseif kind == "releases" then
+			push_page(state, { kind = "releases", repo = repo })
+		end
+	end
+end
+
+local function key_repo(state: any, key: any): boolean?
+	local m = state.modal
+	if key.name == "escape" then
+		if m.timer then
+			m.timer:cancel()
+		end
+		state.modal = nil
+	elseif key.name == "up" then
+		m.index = math.max(1, m.index - 1)
+	elseif key.name == "down" then
+		m.index = math.min(#m.matches, m.index + 1)
+	elseif key.name == "enter" then
+		pick_repo(state, nil)
+	elseif util.field_key(m.query, key, false) then
+		repo_query_changed(state)
+	else
+		return false
+	end
+	return true
+end
+
 -- Opening what a row stands for ------------------------------------------------------------
 
 local function open_row(state: any, id: string?)
@@ -905,8 +1038,7 @@ local function act(state: any, name: string)
 			code_up(state)
 		end
 	elseif name == "repo" then
-		state.modal = { kind = "repo", query = util.field(), matches = state.recent, index = 1 }
-		state.cx:frame({ { "focus", "layer.repo.query" } })
+		open_repo_picker(state)
 	elseif name == "inbox" then
 		if not (page and page.kind == "inbox") then
 			push_page(state, { kind = "inbox" })
@@ -1157,42 +1289,6 @@ local function set_inbox_filter(state: any, filter: string)
 end
 
 -- Keys --------------------------------------------------------------------------------------
-
-local function repo_matches(state: any)
-	local m = state.modal
-	local q = string.lower(util.trim(m.query.text))
-	local out = {}
-	for _, r in state.recent do
-		if q == "" or string.find(string.lower(r), q, 1, true) then
-			table.insert(out, r)
-		end
-	end
-	m.matches = out
-	m.index = 1
-end
-
-local function key_repo(state: any, key: any): boolean?
-	local m = state.modal
-	if key.name == "escape" then
-		state.modal = nil
-	elseif key.name == "up" then
-		m.index = math.max(1, m.index - 1)
-	elseif key.name == "down" then
-		m.index = math.min(#m.matches, m.index + 1)
-	elseif key.name == "enter" then
-		local typed = util.trim(m.query.text)
-		local pick = if string.match(typed, REPO_PATTERN) then typed else m.matches[m.index]
-		if pick then
-			state.modal = nil
-			set_repo(state, pick)
-		end
-	elseif util.field_key(m.query, key, false) then
-		repo_matches(state)
-	else
-		return false
-	end
-	return true
-end
 
 local REVIEWS = { "comment", "approve", "changes" }
 
@@ -1513,10 +1609,8 @@ local function on_select(state: any, id: string, item: any)
 		state.modal.review = item
 	elseif ends(id, ".recent") and state.modal and state.modal.kind == "repo" then
 		local i = tonumber(string.match(item, "%.r(%d+)$") or "")
-		local pick = i and state.modal.matches[i]
-		if pick then
-			state.modal = nil
-			set_repo(state, pick)
+		if i then
+			pick_repo(state, i)
 		end
 	end
 end
@@ -1741,7 +1835,7 @@ tern.block.define("app", {
 					f = m.fields[m.focus]
 				end
 				if util.field_edit(f, ev) and m.kind == "repo" then
-					repo_matches(state)
+					repo_query_changed(state)
 				end
 			elseif state.search then
 				util.field_edit(state.search.field, ev)

@@ -71,11 +71,17 @@ function M.head(state: any): any
 		table.insert(right, k.ghbutton("fork", "fork", "Fork", k.count(info.forks), "fork", "Fork on GitHub"))
 		table.insert(right, k.ghbutton("star", if info.starred then "star_fill" else "star", if info.starred then "Starred" else "Star", k.count(info.stars), "star", "Star or unstar", info.starred))
 	end
-	table.insert(right, button("", "repo", { icon = "search", keys = { "p" }, title = "Switch repository", variant = "quiet" }))
 	table.insert(right, button("", "refresh", { icon = "repeat", keys = { "r" }, title = "Refresh", variant = "quiet" }))
+	local search = text({
+		oct.span("search", "muted"),
+		ui.span("  Search or jump to…", "muted"),
+		ui.span("  "),
+		ui.span("p", "key"),
+	}, { key = "search", role = "gh.search", actions = { click = "repo" }, title = "Open a repository: owner/name, a GitHub link, or search" })
 	local kids = {
-		ui.node("row", { key = "top", justify = "between", align = "center", wrap = true }, {
+		ui.node("row", { key = "top", justify = "between", align = "center", gap = "md", wrap = true }, {
 			ui.node("row", { key = "start", gap = "sm", align = "center" }, left),
+			search,
 			ui.node("row", { key = "end", gap = "sm", align = "center" }, right),
 		}),
 	}

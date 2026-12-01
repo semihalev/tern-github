@@ -143,6 +143,48 @@ function M.splice16(s: string, from: number, to: number, text: string): string
 	return string.sub(s, 1, a - 1) .. text .. string.sub(s, b)
 end
 
+-- OWNER/NAME from what someone pastes for a repository: `owner/name`,
+-- `github.com/owner/name`, any github.com URL inside it, or an SSH remote.
+function M.parse_repo(text: string): string?
+	local s = M.trim(text)
+	s = string.gsub(s, "^git@github%.com:", "")
+	s = string.gsub(s, "^ssh://git@github%.com/", "")
+	s = string.gsub(s, "^https?://", "")
+	s = string.gsub(s, "^www%.", "")
+	s = string.gsub(s, "^github%.com/", "")
+	local owner, name = string.match(s, "^([%w%-_.]+)/([%w%-_.]+)")
+	if not owner or string.find(s, "%s") then
+		return nil
+	end
+	name = string.gsub(name, "%.git$", "")
+	if name == "" or owner == "." or owner == ".." then
+		return nil
+	end
+	return owner .. "/" .. name
+end
+
+-- The page a pasted GitHub link points at inside its repository:
+-- ("pr" | "issue", number), ("run", id), ("releases") or nil.
+function M.parse_page(text: string): (string?, string?)
+	local s = M.trim(text)
+	local n = string.match(s, "/pull/(%d+)")
+	if n then
+		return "pr", n
+	end
+	n = string.match(s, "/issues/(%d+)")
+	if n then
+		return "issue", n
+	end
+	n = string.match(s, "/actions/runs/(%d+)")
+	if n then
+		return "run", n
+	end
+	if string.find(s, "/releases", 1, true) then
+		return "releases", nil
+	end
+	return nil, nil
+end
+
 export type Field = { text: string, cursor: number }
 
 function M.field(text: string?): Field

@@ -150,3 +150,19 @@
 	box-shadow: none;
 	border-radius: 0;
 }
+
+/* The head's "Search or jump to…" box, as GitHub's top bar has it. */
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.search'] {
+	border: 1px solid var(--l2);
+	border-radius: var(--r-ctl);
+	padding: 1px 10px;
+	font-size: 12px;
+	line-height: 20px;
+	min-width: 28ch;
+	white-space: nowrap;
+	background: var(--l1);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.search']:hover {
+	border-color: var(--accent);
+}

@@ -3,6 +3,7 @@
 -- key legend and confirm strips in `dock`, dialogs in `layer`.
 
 local k = require("./ui")
+local util = require("./util")
 local repo = require("./repo_view")
 local pages = require("./pages")
 
@@ -189,34 +190,61 @@ local function compose_overlay(state: any): any
 	}, kids)
 end
 
+local SOURCE_ICON = { open = "arrow-right", recent = "history", yours = "user", search = "search" }
+
 local function repo_overlay(state: any): any
 	local m = state.modal
 	local items = {}
+	local kind, id = util.parse_page(m.query.text)
+	local open_word = ({
+		pr = "Open pull request #" .. tostring(id),
+		issue = "Open issue #" .. tostring(id),
+		run = "Open workflow run " .. tostring(id),
+		releases = "Open its releases",
+	})[kind or ""] or "Open this repository"
 	for _, r in m.matches do
-		table.insert(items, { label = { ui.span(r, "mono") }, icon = "folder" })
+		local value = {}
+		if r.private then
+			table.insert(value, ui.span("Private  ", "muted"))
+		end
+		if r.stars and r.stars > 0 then
+			table.insert(value, ui.span("★ " .. k.count(r.stars), "muted"))
+		end
+		table.insert(items, {
+			label = { ui.span(r.repo, "strong") },
+			detail = if r.source == "open" then open_word elseif r.description ~= "" then r.description else nil,
+			value = if #value > 0 then value else nil,
+			icon = SOURCE_ICON[r.source] or "folder",
+		})
 	end
 	local list = ui.list(items)
 	local kids = list.c or {}
 	for i in m.matches do
 		kids[i].p.key = "r" .. i
 	end
+	local typed = util.trim(m.query.text)
 	k.with(list, {
 		key = "recent",
 		selected = if m.matches[m.index] then "layer.repo.recent.r" .. m.index else nil,
-		empty = { ui.span("Type OWNER/NAME and press Enter", "muted") },
+		empty = { ui.span(if typed == "" then "Type owner/name, paste a GitHub link, or search" elseif m.searching then "Searching GitHub…" else "Nothing matches", "muted") },
+		max = { lines = 12 },
 	})
+	local status = { ui.span("↑↓", "key"), ui.span(" pick  ", "muted"), ui.span("⏎", "key"), ui.span(" open  ", "muted"), ui.span("esc", "key"), ui.span(" cancel", "muted") }
+	if m.searching then
+		table.insert(status, ui.span("   Searching GitHub…", "accent"))
+	end
 	return ui.node("overlay", {
 		key = "repo",
-		head = "Switch repository",
-		icon = "folder",
+		head = "Search or jump to a repository",
+		icon = "search",
 		modal = true,
-		size = "md",
+		size = "lg",
 		anchor = "top",
 		actions = { outside = "cancel" },
 	}, {
-		field_node("input", "query", m.query, "owner/name", true, { icon = "search", variant = "field" }),
+		field_node("input", "query", m.query, "owner/name, github.com/owner/name, a GitHub link, or words to search", true, { icon = "search", variant = "field" }),
 		list,
-		ui.text({ ui.span("↑↓", "key"), ui.span(" pick  ", "muted"), ui.span("⏎", "key"), ui.span(" open  ", "muted"), ui.span("esc", "key"), ui.span(" cancel", "muted") }),
+		ui.text(status),
 	})
 end
 

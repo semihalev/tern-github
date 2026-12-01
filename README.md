@@ -12,7 +12,9 @@ Install `gh` where your panes run and sign in with `gh auth login`, then:
 tern plugin install github.com/semihalev/tern-github/plugin
 ```
 
-Open it from the command palette with **GitHub: open beside** (`alt+shift+cmd+g`), **GitHub: open in a new tab** or **New GitHub block**. It shows the repository of the focused pane's folder; `p` switches to another one.
+Open it from the command palette with **GitHub: open beside** (`alt+shift+cmd+g`), **GitHub: open in a new tab** or **New GitHub block**. It shows the repository of the focused pane's folder.
+
+**Search or jump to** (`p`, or the box in the head) opens any repository: type `owner/name`, paste `github.com/owner/name` or any GitHub link (a link to a pull request, issue, workflow run or the releases opens that page), or type words to search GitHub. With nothing typed it lists the repositories you opened recently and your own.
 
 ## What it shows
 
@@ -46,7 +48,7 @@ An open pull request whose checks are running, or a run in progress, refreshes e
 | `n`, `e`, `shift+p`, `shift+x` | | new, edit, publish, delete a release |
 | `i` | notifications | |
 | `o` | open on GitHub | open on GitHub |
-| `p`, `r` | switch repository, refresh | refresh |
+| `p`, `r` | search or jump to a repository, refresh | refresh |
 
 In a dialog `ctrl+enter` (or `cmd+enter`) sends, `tab` moves between fields or switches the review type, and `esc` cancels.
 

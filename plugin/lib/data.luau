@@ -866,6 +866,40 @@ function M.generate_notes(repo: string, tag: string, target: string, done: (any,
 	end)
 end
 
+-- Repositories ------------------------------------------------------------------
+
+local function repo_row(name: string, description: any, stars: any, private: any): any
+	return { repo = name, description = str(description), stars = tonumber(stars) or 0, private = private == true }
+end
+
+-- GitHub's repository search for `query`, best match first.
+function M.search_repos(query: string, done: (any, any) -> ())
+	gh.json({ "search", "repos", query, "--limit", "12", "--json", "fullName,description,stargazersCount,isPrivate" }, nil, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local out = {}
+		for _, r in list(d) do
+			table.insert(out, repo_row(str(r.fullName), r.description, r.stargazersCount, r.isPrivate))
+		end
+		done(out, nil)
+	end)
+end
+
+-- The repositories you own or belong to, latest push first.
+function M.my_repos(done: (any, any) -> ())
+	gh.json({ "api", "user/repos?sort=pushed&per_page=40&affiliation=owner,collaborator,organization_member" }, nil, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local out = {}
+		for _, r in list(d) do
+			table.insert(out, repo_row(str(r.full_name), r.description, r.stargazers_count, r.private))
+		end
+		done(out, nil)
+	end)
+end
+
 -- Inbox -------------------------------------------------------------------------
 
 -- The web page of a notification's subject, from its API url.
