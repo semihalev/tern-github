@@ -142,3 +142,9 @@
 [data-surface='plugin.github.app'] [data-role='gh.dark'] {
 	display: light-dark(none, block);
 }
+
+/* Images in Markdown sit unframed, as on GitHub. */
+.sf-main[data-surface='plugin.github.app'] .md-img-frame {
+	box-shadow: none;
+	border-radius: 0;
+}
