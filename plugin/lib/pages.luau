@@ -497,6 +497,29 @@ end
 
 -- Issue -------------------------------------------------------------------------------
 
+-- A commit, as GitHub's commit page shows it: its message, who committed it
+-- and when, then the files it changed beside each file's diff.
+local function commit_page(state: any, page: any): { any }
+	local d = page.data
+	local out = { title_row(state, if d then d.title else "Commit", string.sub(page.sha, 1, 7), {}) }
+	if not d then
+		table.insert(out, if page.problem then k.error_card("view", page.problem, "main") else k.skeleton("view", 8))
+		return out
+	end
+	local who = ui.node("row", { key = "who", gap = "sm", align = "center" }, {
+		avatars.node(state.cx, d.author, d.avatar, "xs", state.redraw, "av"),
+		text({ ui.span(d.author, "strong"), ui.span(" committed " .. since(d.time), "muted") }, { key = "t" }),
+	})
+	local meta = text({ ui.span(k.plural(d.parents, "parent") .. " · commit ", "muted"), ui.span(string.sub(d.sha, 1, 7), "code") }, { key = "meta" })
+	local head = { ui.node("row", { key = "line", role = "gh.row", justify = "between", align = "center", gap = "md", wrap = true }, { who, meta }) }
+	if d.body ~= "" then
+		table.insert(head, ui.node("col", { key = "body", role = "gh.comment.body" }, { text({ ui.span(d.body) }, { key = "t" }) }))
+	end
+	table.insert(out, k.box("commit", nil, head))
+	table.insert(out, files_view(state, page))
+	return out
+end
+
 local function issue_page(state: any, page: any): { any }
 	local d = page.data
 	local out = { title_row(state, if d then d.title else "Issue", "#" .. page.number, {}) }
@@ -768,6 +791,8 @@ function M.view(state: any, page: any): { any }
 		return issue_page(state, page)
 	elseif page.kind == "run" then
 		return run_page(state, page)
+	elseif page.kind == "commit" then
+		return commit_page(state, page)
 	elseif page.kind == "releases" then
 		return releases_page(state, page)
 	end

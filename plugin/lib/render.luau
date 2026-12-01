@@ -64,6 +64,9 @@ local function legend_entries(state: any): { any }
 		elseif page.kind == "run" then
 			return { { { "↑", "↓" }, "job" }, { { "l" }, "log" }, { { "f" }, "re-run failed" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" }, { { "esc" }, "back" } }
 		end
+		if page.kind == "commit" then
+			return { { { "↑", "↓" }, "file" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" }, { { "esc" }, "back" } }
+		end
 		if page.kind == "releases" then
 			return { { { "↑", "↓" }, "select" }, { { "n" }, "new" }, { { "e" }, "edit" }, { { "⇧P" }, "publish draft" }, { { "⇧X" }, "delete" }, { { "o" }, "GitHub" }, { { "r" }, "refresh" }, { { "esc" }, "back" } }
 		end
@@ -249,7 +252,7 @@ local function repo_overlay(state: any): any
 end
 
 -- The repository tab a page belongs under.
-local PAGE_TAB = { pr = "pulls", issue = "issues", run = "actions", releases = "code" }
+local PAGE_TAB = { pr = "pulls", issue = "issues", run = "actions", releases = "code", commit = "code" }
 
 function M.render(state: any): any
 	local main

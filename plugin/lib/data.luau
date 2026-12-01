@@ -566,6 +566,52 @@ function M.diff(repo: string, number: number, done: (any, any) -> ())
 	end)
 end
 
+-- One commit: its message, author, and each file's change with its diff, the
+-- way a pull request's Files changed reads them.
+local COMMIT_CHANGE = { added = "added", removed = "deleted" }
+
+function M.commit(repo: string, sha: string, done: (any, any) -> ())
+	gh.json({ "api", "repos/" .. repo .. "/commits/" .. sha }, nil, function(c, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local commit = if type(c.commit) == "table" then c.commit else {}
+		local author = if type(commit.author) == "table" then commit.author else {}
+		local message = str(commit.message)
+		local files, diff = {}, {}
+		for _, f in list(c.files) do
+			local path = str(f.filename)
+			table.insert(files, {
+				path = path,
+				additions = tonumber(f.additions) or 0,
+				deletions = tonumber(f.deletions) or 0,
+				change = COMMIT_CHANGE[str(f.status)] or "modified",
+			})
+			local patch = str(f.patch)
+			if patch ~= "" then
+				local old = if str(f.previous_filename) ~= "" then str(f.previous_filename) else path
+				diff[path] = "diff --git a/" .. old .. " b/" .. path .. "\n--- a/" .. old .. "\n+++ b/" .. path .. "\n" .. patch
+			end
+		end
+		local stats = if type(c.stats) == "table" then c.stats else {}
+		local title, rest = string.match(message, "^([^\n]*)\n*(.*)$")
+		done({
+			sha = str(c.sha),
+			title = title or message,
+			body = rest or "",
+			author = if type(c.author) == "table" then login(c.author) else str(author.name),
+			avatar = if type(c.author) == "table" then str(c.author.avatar_url) else "",
+			time = epoch(author.date),
+			parents = #list(c.parents),
+			additions = tonumber(stats.additions) or 0,
+			deletions = tonumber(stats.deletions) or 0,
+			files = files,
+			diff = diff,
+			url = str(c.html_url),
+		}, nil)
+	end)
+end
+
 -- One issue ---------------------------------------------------------------------
 
 function M.issue(repo: string, number: number, done: (any, any) -> ())

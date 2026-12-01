@@ -419,7 +419,10 @@ local function load_page(state: any)
 			return
 		end
 		page.data, page.problem = d, nil
-		if page.kind == "pr" then
+		if page.kind == "commit" then
+			page.diff = d.diff
+		end
+		if page.kind == "pr" or page.kind == "commit" then
 			local found = false
 			for _, f in d.files do
 				found = found or f.path == page.file
@@ -427,6 +430,8 @@ local function load_page(state: any)
 			if not found then
 				page.file = if d.files[1] then d.files[1].path else nil
 			end
+		end
+		if page.kind == "pr" then
 			if not find_check(page) then
 				page.check = if d.checks[1] then d.checks[1].id else nil
 				if page.sub == "checks" then
@@ -455,6 +460,8 @@ local function load_page(state: any)
 		end
 	elseif page.kind == "issue" then
 		data.issue(page.repo, page.number, done)
+	elseif page.kind == "commit" then
+		data.commit(page.repo, page.sha, done)
 	else
 		data.run(page.repo, page.id, done)
 	end
@@ -684,7 +691,7 @@ local function open_row(state: any, id: string?)
 		return
 	end
 	if page and page.kind == "pr" and page.sub == "commits" then
-		state.cx:open("https://github.com/" .. page.repo .. "/commit/" .. id)
+		push_page(state, { kind = "commit", repo = page.repo, sha = id })
 		return
 	end
 	if page then
@@ -1233,7 +1240,7 @@ local function move(state: any, step: number)
 	if not d then
 		return
 	end
-	if page.kind == "pr" and page.sub == "files" then
+	if (page.kind == "pr" and page.sub == "files") or page.kind == "commit" then
 		local rows = {}
 		for _, f in d.files do
 			table.insert(rows, { id = f.path })
@@ -1798,6 +1805,8 @@ tern.block.define("app", {
 				return "Releases · " .. page.repo
 			elseif page.kind == "run" then
 				return "Run · " .. (if page.data then page.data.workflow else page.id)
+			elseif page.kind == "commit" then
+				return "Commit " .. string.sub(page.sha, 1, 7)
 			end
 			return (if page.kind == "pr" then "PR #" else "Issue #") .. page.number
 		end
