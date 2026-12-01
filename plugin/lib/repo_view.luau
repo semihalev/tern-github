@@ -71,7 +71,7 @@ function M.head(state: any): any
 		table.insert(right, k.ghbutton("fork", "fork", "Fork", k.count(info.forks), "fork", "Fork on GitHub"))
 		table.insert(right, k.ghbutton("star", if info.starred then "star_fill" else "star", if info.starred then "Starred" else "Star", k.count(info.stars), "star", "Star or unstar", info.starred))
 	end
-	table.insert(right, button("", "refresh", { icon = "repeat", keys = { "r" }, title = "Refresh", variant = "quiet" }))
+	table.insert(right, text({ oct.span("arrow_up_right") }, { key = "web", role = "gh.iconbtn", actions = { click = "open_repo" }, title = "Open on GitHub" }))
 	local search = text({
 		oct.span("search", "muted"),
 		ui.span("  Search or jump to…", "muted"),

@@ -42,6 +42,7 @@ local GLYPH = {
 	people = 0xF4FD,
 	lock = 0xF456,
 	alert = 0xF421,
+	arrow_up_right = 0xF46C,
 }
 
 local M = {}

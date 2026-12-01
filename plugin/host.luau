@@ -1049,6 +1049,8 @@ local function act(state: any, name: string)
 		end
 	elseif name == "star" then
 		toggle_star(state)
+	elseif name == "open_repo" and state.repo then
+		state.cx:open("https://github.com/" .. state.repo)
 	elseif name == "fork" and state.repo then
 		state.cx:open("https://github.com/" .. state.repo .. "/fork")
 	elseif name == "clone" and state.repo then
