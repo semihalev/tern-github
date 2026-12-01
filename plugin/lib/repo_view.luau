@@ -131,16 +131,18 @@ local function about(state: any): any
 		end
 		table.insert(kids, ui.node("row", { key = "topics", gap = "xs", wrap = true }, chips))
 	end
+	-- Each one goes where GitHub's does: the README, the license file, and the
+	-- stargazers, watchers and forks on github.com.
 	local facts = {
-		{ "book", "Readme" },
-		info.license and { "law", info.license } or nil,
-		{ "star", k.plural(info.stars, "star") },
-		{ "eye", k.thousands(info.watchers) .. " watching" },
-		{ "fork", k.plural(info.forks, "fork") },
+		{ "book", "Readme", "readme" },
+		info.license and { "law", info.license, "license" } or nil,
+		{ "star", k.plural(info.stars, "star"), "stargazers" },
+		{ "eye", k.thousands(info.watchers) .. " watching", "watchers" },
+		{ "fork", k.plural(info.forks, "fork"), "forks" },
 	}
 	for i, f in facts do
 		if f then
-			table.insert(kids, text({ oct.span(f[1], "muted"), ui.span("  " .. f[2], "muted") }, { key = "f" .. i }))
+			table.insert(kids, text({ oct.span(f[1], "muted"), ui.span("  " .. f[2], "muted") }, { key = "f" .. i, actions = { click = f[3] } }))
 		end
 	end
 	if not info.release then
@@ -333,7 +335,7 @@ local function code_view(state: any): any
 		local d = code.details
 		if d and d.readme then
 			table.insert(left, k.box("readme", text({ oct.span("book", "muted"), ui.span("  " .. (d.readme_name or "README"), "strong") }), {
-				ui.node("col", { key = "body", role = "gh.comment.body" }, { repo_md(state, d.readme, code.path) }),
+				ui.node("col", { key = "body", role = "gh.readme.body" }, { repo_md(state, d.readme, code.path) }),
 			}))
 		end
 	end

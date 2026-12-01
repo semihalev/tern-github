@@ -70,6 +70,15 @@
 	padding: 10px 14px;
 }
 
+/* A README, with the room GitHub gives one inside its box. */
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.readme.body'] {
+	padding: 40px 32px 32px;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.readme.body'] .sf-md > .md > :first-child {
+	margin-top: 0;
+}
+
 .sf-main[data-surface='plugin.github.app'] [data-role^='gh.btn'] {
 	border: 1px solid var(--l2);
 	border-radius: var(--r-ctl);

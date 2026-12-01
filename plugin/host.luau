@@ -1055,6 +1055,17 @@ local function act(state: any, name: string)
 		if state.repo and not (page and page.kind == "releases") then
 			push_page(state, { kind = "releases", repo = state.repo })
 		end
+	elseif name == "readme" then
+		state.cx:frame({ { "reveal", "main.view.left.readme", "start" } })
+	elseif name == "license" then
+		for i, e in state.code.entries or {} do
+			if not e.dir and state.code.path == "" and (string.match(string.upper(e.name), "^LICEN[CS]E") or string.match(string.upper(e.name), "^COPYING")) then
+				open_entry(state, tostring(i))
+				break
+			end
+		end
+	elseif (name == "stargazers" or name == "watchers" or name == "forks") and state.repo then
+		state.cx:open("https://github.com/" .. state.repo .. "/" .. name)
 	elseif name == "star" then
 		toggle_star(state)
 	elseif name == "open_repo" and state.repo then
