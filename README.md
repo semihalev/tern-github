@@ -28,7 +28,7 @@ Open it from the command palette with **GitHub: open beside** (`alt+shift+cmd+g`
 - **Issues** and **Pull requests**: GitHub's list, open or closed, with state icons, label chips, check results, review state, assignees and comment counts, 50 at a time with Load more. `/` filters with GitHub search syntax (`label:bug author:@me sort:updated-desc`).
 - **A pull request**: its state, branches and commit count; Conversation (the description, comments, reviews, the merge box with checks, review and conflict state, Squash and merge / merge commit / rebase), Commits by day, Checks (each check's job steps and log beside the list), and Files changed (a file list beside each file's diff). Sidebar: reviewers with their verdicts, assignees, labels, milestone. Review changes opens Comment / Approve / Request changes.
 - **An issue**: description, comments, close or reopen, comment, and the same sidebar. New issue from the Issues tab.
-- **Actions**: runs of all workflows or one (sidebar), all, failed or in progress, each with what triggered it, its branch, age and duration. A run shows its jobs beside the selected job's steps and log (failed steps when it failed, else all of it, the last 400 lines, in color); re-run failed jobs, re-run all, or cancel.
+- **Actions**: runs of all workflows or one (sidebar), all, failed or in progress, with their total, each with what triggered it, its branch, age and duration. A run shows its jobs beside the selected job's steps and log (failed steps when it failed, else all of it, the last 400 lines, in color), and a failed run opens on the job that broke it; re-run failed jobs, re-run all, or cancel.
 - **Releases** (`t`, or Releases in the About box): each release with its date, author, tag and target, its notes, Latest, Pre-release and Draft badges, and its assets with sizes and download counts. Draft a new release (tag, target, title, notes, pre-release, draft) with GitHub's generated release notes, edit one, publish a draft, or delete one.
 - **Notifications** (`i`): unread, review requested, your pull requests, or all. Opening a pull request or issue marks it read and shows it here.
 
@@ -36,12 +36,14 @@ An open pull request whose checks are running, or a run in progress, refreshes e
 
 ## Keys
 
+A click opens an issue, pull request, run, file, folder or notification, as a link on GitHub does. The keys below do the same from the keyboard; a list has no row selected until `↑` or `↓` selects its first.
+
 | Key | Repository | Pages |
 | --- | --- | --- |
-| `1`-`4`, `tab`, `shift+tab` | Code, Issues, Pull requests, Actions | a pull request's sections |
-| `↑` `↓`, `j` `k` | select | select a commit, check, file or job |
+| `1`-`4`, `tab`, `shift+tab` | Code, Issues, Pull requests, Actions | a pull request's sections; `1`-`4` the repository tabs on other pages |
+| `↑` `↓`, `j` `k`, `g` `G` | select (`g` `G` the first and last) | select a commit, check, file, job or release |
 | `enter` | open | open a check's run, load a job's log |
-| `backspace`, `esc` | up a folder (Code) | back |
+| `backspace`, `esc`, `h` | up a folder (Code) | back |
 | `/`, `s`, `shift+l` | filter, open/closed, load more | |
 | `n` | new issue | |
 | `s`, `w` | status, workflow (Actions) | |
@@ -50,8 +52,9 @@ An open pull request whose checks are running, or a run in progress, refreshes e
 | `shift+x` | | close or reopen; cancel a run |
 | `f`, `shift+f`, `l` | | re-run failed jobs, every job; load the log |
 | `t` | releases | |
-| `n`, `e`, `shift+p`, `shift+x` | | new, edit, publish, delete a release |
+| `n`, `e`, `shift+p`, `shift+x`, `shift+l` | | new, edit, publish, delete a release; older releases |
 | `i` | notifications | |
+| `s`, `m`, `shift+m` | | notifications: filter, mark read, mark all read |
 | `o` | open on GitHub | open on GitHub |
 | `p`, `r` | search or jump to a repository, refresh | refresh |
 
