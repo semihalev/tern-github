@@ -138,11 +138,11 @@
 /* Markdown drawn once per appearance (a README with light and dark
    pictures): only the copy for the shown theme displays. */
 [data-surface='plugin.github.app'] [data-role='gh.light'] {
-	display: light-dark(block, none);
+	display: light-dark(flex, none);
 }
 
 [data-surface='plugin.github.app'] [data-role='gh.dark'] {
-	display: light-dark(none, block);
+	display: light-dark(none, flex);
 }
 
 /* Images in Markdown sit unframed, as on GitHub. */
