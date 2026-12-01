@@ -42,6 +42,17 @@ function M.ago(t: number?): string
 	return s // (86400 * 7) .. "w"
 end
 
+-- How long ago `t` was as a phrase: "just now", "12m ago", "3d ago".
+function M.since(t: number?): string
+	local a = M.ago(t)
+	if a == "now" then
+		return "just now"
+	elseif a == "" then
+		return ""
+	end
+	return a .. " ago"
+end
+
 -- A duration in seconds as `42s`, `3m 10s`, `1h 5m`.
 function M.duration(s: number?): string
 	if not s or s < 0 then

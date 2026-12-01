@@ -11,7 +11,7 @@ local k = require("./ui")
 local ui = tern.ui
 local M = {}
 
-local ago, duration = util.ago, util.duration
+local ago, duration, since = util.ago, util.duration, util.since
 local with, text, button = k.with, k.text, k.button
 
 local function wide(state: any): boolean
@@ -129,7 +129,7 @@ local function timeline(state: any, d: any, description: any): { any }
 	for i, t in d.timeline do
 		if t.kind == "review" then
 			local g = REVIEW_GLYPH[t.state] or REVIEW_GLYPH.COMMENTED
-			table.insert(out, k.event("ev" .. i, g[1], g[2], { ui.span(t.author, "strong"), ui.span(" " .. g[3] .. " " .. ago(t.time) .. " ago", "muted") }))
+			table.insert(out, k.event("ev" .. i, g[1], g[2], { ui.span(t.author, "strong"), ui.span(" " .. g[3] .. " " .. since(t.time), "muted") }))
 			if t.body ~= "" then
 				table.insert(out, k.comment(state, "rv" .. i, t, "left a review"))
 			end
@@ -172,7 +172,7 @@ local function merge_box(state: any, d: any): any
 			ui.node("row", { key = "m", role = "gh.row", gap = "md", align = "center" }, {
 				k.lead("merge", "done"),
 				k.main({ text({ ui.span("Pull request successfully merged and closed", "strong") }, { key = "t" }) }, {
-					ui.span((if d.merged_by then d.merged_by .. " merged this " else "Merged ") .. ago(d.merged) .. " ago.", "muted"),
+					ui.span((if d.merged_by then d.merged_by .. " merged this " else "Merged ") .. since(d.merged) .. ".", "muted"),
 				}),
 			}),
 		})
@@ -305,7 +305,7 @@ local function commits_view(state: any, page: any): any
 			table.insert(rows, k.row(c.id, page.commit == c.id, {
 				k.lead("commit", "muted"),
 				k.main({ text({ ui.span(c.message, "strong") }, { key = "m" }) }, {
-					ui.span(c.author .. " committed " .. ago(c.time) .. " ago", "muted"),
+					ui.span(c.author .. " committed " .. since(c.time), "muted"),
 				}),
 				k.trail({ text({ ui.span(c.sha, "code") }, { key = "sha" }) }),
 			}))
@@ -459,7 +459,7 @@ local function pr_page(state: any, page: any): { any }
 	local n = #d.commits
 	local line
 	if d.state == "MERGED" then
-		line = { ui.span(d.merged_by or d.author, "strong"), ui.span(" merged " .. k.plural(n, "commit") .. " into ", "muted"), ui.span(d.base, "code"), ui.span(" from ", "muted"), ui.span(d.head, "code"), ui.span(" " .. ago(d.merged) .. " ago", "muted") }
+		line = { ui.span(d.merged_by or d.author, "strong"), ui.span(" merged " .. k.plural(n, "commit") .. " into ", "muted"), ui.span(d.base, "code"), ui.span(" from ", "muted"), ui.span(d.head, "code"), ui.span(" " .. since(d.merged), "muted") }
 	else
 		line = { ui.span(d.author, "strong"), ui.span((if d.state == "OPEN" then " wants to merge " else " wanted to merge ") .. k.plural(n, "commit") .. " into ", "muted"), ui.span(d.base, "code"), ui.span(" from ", "muted"), ui.span(d.head, "code") }
 	end
@@ -512,7 +512,7 @@ local function issue_page(state: any, page: any): { any }
 	end
 	table.insert(out, ui.node("row", { key = "state", gap = "sm", align = "center", wrap = true }, {
 		pill(word, tone),
-		text({ ui.span(d.author, "strong"), ui.span(" opened this issue " .. ago(d.created) .. " ago · " .. k.plural(#d.timeline, "comment"), "muted") }, { key = "line" }),
+		text({ ui.span(d.author, "strong"), ui.span(" opened this issue " .. since(d.created) .. " · " .. k.plural(#d.timeline, "comment"), "muted") }, { key = "line" }),
 	}))
 	local tl = { k.comment(state, "desc", { author = d.author, body = d.body, time = d.created }, "opened this issue") }
 	for i, t in d.timeline do
@@ -520,7 +520,7 @@ local function issue_page(state: any, page: any): { any }
 	end
 	if d.state ~= "OPEN" and d.closed then
 		local g = if d.reason == "NOT_PLANNED" then { "skip", "muted", "closed this as not planned" } else { "issue_closed", "done", "closed this as completed" }
-		table.insert(tl, k.event("closed", g[1], g[2], { ui.span(g[3] .. " " .. ago(d.closed) .. " ago", "muted") }))
+		table.insert(tl, k.event("closed", g[1], g[2], { ui.span(g[3] .. " " .. since(d.closed), "muted") }))
 	end
 	table.insert(tl, add_comment(state, d, if d.state == "OPEN" then "Close issue" else "Reopen issue"))
 	local left = ui.node("col", { key = "tl", gap = "md", grow = 1, basis = 0, min = { w = 0 } }, tl)
@@ -557,7 +557,7 @@ local function run_page(state: any, page: any): { any }
 	table.insert(out, ui.node("row", { key = "state", gap = "sm", align = "center", wrap = true }, {
 		pill(k.WORD[d.state] or d.state, k.TONE[d.state] or "muted"),
 		text({
-			ui.span("Triggered via " .. string.gsub(d.event, "_", " ") .. " " .. ago(d.created) .. " ago  ·  ", "muted"),
+			ui.span("Triggered via " .. string.gsub(d.event, "_", " ") .. " " .. since(d.created) .. "  ·  ", "muted"),
 			ui.span(d.sha, "code"),
 			ui.span("  ", "muted"),
 			ui.span(d.branch, "code"),
@@ -711,7 +711,7 @@ local function release_box(state: any, page: any, r: any): any
 		ui.node("col", { key = "body", gap = "md", role = "gh.comment.body" }, body),
 	})
 	local meta = ui.node("col", { key = "meta", gap = "sm", min = { w = "18ch" }, max = { w = "22ch" } }, {
-		text({ ui.span(if r.time then os.date("!%b %d", r.time) .. " · " .. ago(r.time) .. " ago" else "", "muted") }, { key = "t" }),
+		text({ ui.span(if r.time then os.date("!%b %d", r.time) .. " · " .. since(r.time) else "", "muted") }, { key = "t" }),
 		ui.node("row", { key = "who", gap = "sm", align = "center" }, {
 			avatars.node(state.cx, r.author, r.avatar, "xs", state.redraw, "av"),
 			text({ ui.span(r.author) }, { key = "n" }),

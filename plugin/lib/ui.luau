@@ -10,7 +10,7 @@ local emoji = require("./emoji")
 local ui = tern.ui
 local M = {}
 
-local ago = util.ago
+local ago, since = util.ago, util.since
 
 function M.with(node: any, props: { [string]: any }): any
 	local p = node.p or {}
@@ -278,7 +278,7 @@ function M.comment(state: any, key: string, c: any, verb: string?): any
 	local head = ui.node("row", { key = "head", role = "gh.comment.head", justify = "between", align = "center" }, {
 		ui.node("row", { key = "who", gap = "sm", align = "center" }, {
 			avatars.node(state.cx, c.author, c.avatar, "xs", state.redraw, "av"),
-			M.text({ ui.span(c.author, "strong"), ui.span(" " .. (verb or "commented") .. " " .. ago(c.time) .. " ago", "muted") }, { key = "t" }),
+			M.text({ ui.span(c.author, "strong"), ui.span(" " .. (verb or "commented") .. " " .. since(c.time), "muted") }, { key = "t" }),
 		}),
 		ui.node("row", { key = "end", gap = "sm", align = "center" }, if ROLE[c.role or ""] then { with(ui.badge(ROLE[c.role], "neutral"), { key = "role" }) } else {}),
 	})

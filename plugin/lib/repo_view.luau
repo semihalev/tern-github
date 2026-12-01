@@ -12,7 +12,7 @@ local svgtheme = require("./svgtheme")
 local ui = tern.ui
 local M = {}
 
-local ago, duration = util.ago, util.duration
+local ago, duration, since = util.ago, util.duration, util.since
 local with, text, button = k.with, k.text, k.button
 
 M.TABS = { "code", "issues", "pulls", "actions" }
@@ -151,7 +151,7 @@ local function about(state: any): any
 		table.insert(kids, text({ ui.span(" ") }, { key = "gap" }))
 		table.insert(kids, text({ ui.span("Releases ", "strong"), ui.span(tostring(info.release_count), "muted") }, { key = "relh", actions = { click = "releases" }, title = "All releases (t)" }))
 		table.insert(kids, text({ oct.span("tag", "success"), ui.span("  " .. (if info.release.name ~= "" then info.release.name else info.release.tag), "strong"), ui.span("  Latest", "success") }, { key = "rel", actions = { click = "releases" } }))
-		table.insert(kids, text({ ui.span(ago(info.release.created) .. " ago", "muted") }, { key = "relt" }))
+		table.insert(kids, text({ ui.span(since(info.release.created), "muted") }, { key = "relt" }))
 	end
 	return ui.node("col", { key = "about", role = "gh.side", gap = "sm", min = { w = "28ch" }, max = { w = "36ch" } }, kids)
 end
@@ -204,7 +204,7 @@ local function latest_head(state: any): any
 		table.insert(spans, ui.span("  "))
 	end
 	table.insert(spans, ui.span(c.sha, "mono muted"))
-	table.insert(spans, ui.span("  ·  " .. ago(c.time) .. " ago", "muted"))
+	table.insert(spans, ui.span("  ·  " .. since(c.time), "muted"))
 	table.insert(right, text(spans, { key = "meta" }))
 	if state.code.path == "" and d.commits > 0 then
 		table.insert(right, text({ oct.span("history", "muted"), ui.span("  " .. k.plural(d.commits, "Commit"), "strong") }, { key = "count", actions = { click = "commits" } }))
@@ -237,7 +237,7 @@ local function files_box(state: any): any
 				with(ui.text({ ui.span(e.name, if e.dir then "strong" else nil) }), { key = "n", basis = 0.32, grow = 0, shrink = 0, min = { w = 0 }, truncate = "middle" }),
 				with(ui.text({ ui.span(if last then last.message else "", "muted") }), { key = "m", grow = 1, basis = 0, min = { w = 0 }, truncate = "end" }),
 			}),
-			k.trail({ text({ ui.span(if last then ago(last.time) .. " ago" else "", "muted") }, { key = "t" }) }),
+			k.trail({ text({ ui.span(if last then since(last.time) else "", "muted") }, { key = "t" }) }),
 		}))
 	end
 	if code.entries and #code.entries == 0 then
@@ -364,11 +364,11 @@ local function issue_row(state: any, L: any, r: any): any
 	if r.pr then
 		local verb
 		if r.state == "MERGED" then
-			verb = " by " .. r.author .. " was merged " .. ago(r.merged) .. " ago"
+			verb = " by " .. r.author .. " was merged " .. since(r.merged)
 		elseif r.state == "CLOSED" then
-			verb = " by " .. r.author .. " was closed " .. ago(r.closed) .. " ago"
+			verb = " by " .. r.author .. " was closed " .. since(r.closed)
 		else
-			verb = " opened " .. ago(r.created) .. " ago by " .. r.author
+			verb = " opened " .. since(r.created) .. " by " .. r.author
 		end
 		second = { ui.span("#" .. r.number .. verb, "muted") }
 		if r.state == "OPEN" then
@@ -384,9 +384,9 @@ local function issue_row(state: any, L: any, r: any): any
 		end
 	else
 		if r.state == "OPEN" then
-			second = { ui.span("#" .. r.number .. " · " .. r.author .. " opened " .. ago(r.created) .. " ago", "muted") }
+			second = { ui.span("#" .. r.number .. " · " .. r.author .. " opened " .. since(r.created), "muted") }
 		else
-			second = { ui.span("#" .. r.number .. " · by " .. r.author .. " was closed " .. ago(r.closed) .. " ago", "muted") }
+			second = { ui.span("#" .. r.number .. " · by " .. r.author .. " was closed " .. since(r.closed), "muted") }
 		end
 	end
 	local trail = {}
@@ -512,7 +512,7 @@ local function runs_view(state: any): any
 		rows = { k.skeleton("sk", 8) }
 	else
 		for _, r in L.rows do
-			local timing = { ui.span(ago(r.created) .. " ago", "muted") }
+			local timing = { ui.span(since(r.created), "muted") }
 			if r.took and r.state ~= "running" and r.state ~= "queued" then
 				table.insert(timing, ui.span("  ·  " .. duration(r.took), "muted"))
 			end
