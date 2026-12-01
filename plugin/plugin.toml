@@ -1,7 +1,7 @@
 schema = 1
 id = "github"
 name = "GitHub"
-version = "0.4.5"
+version = "0.4.6"
 description = "A repository's code, issues, pull requests and Actions, and your notifications, through the GitHub CLI."
 icon = "merge"
 host = "host.luau"
