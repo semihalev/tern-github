@@ -89,7 +89,7 @@ local function load_code(state: any)
 		end
 		code.entries, code.problem, code.details = entries, nil, nil
 		if code.sel ~= "up" and not (code.sel and entries[tonumber(code.sel) or 0]) then
-			code.sel = if path ~= "" then "up" elseif entries[1] then "1" else nil
+			code.sel = nil
 		end
 		data.tree_details(repo, ref, path, entries, guard(state, "code.details", function(details, _)
 			if state.code == code and code.path == path and code.ref == ref then
@@ -198,7 +198,7 @@ local function load_list(state: any, tab: string)
 				found = found or r.id == L.sel
 			end
 			if not found then
-				L.sel = first_id(rows)
+				L.sel = nil
 			end
 		end))
 		return
@@ -223,7 +223,7 @@ local function load_list(state: any, tab: string)
 			found = found or r.id == L.sel
 		end
 		if not found then
-			L.sel = first_id(page.rows)
+			L.sel = nil
 		end
 	end))
 end
@@ -278,7 +278,7 @@ local function load_inbox(state: any)
 			found = found or r.id == L.sel
 		end
 		if not found then
-			L.sel = first_id(rows)
+			L.sel = nil
 		end
 	end)
 	if L.filter == "review" then
