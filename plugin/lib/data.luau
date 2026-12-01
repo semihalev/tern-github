@@ -15,20 +15,50 @@ local function list(v: any): { any }
 	return {}
 end
 
--- One check of a status rollup: CheckRun or StatusContext.
-export type Check = {
-	name: string,
-	workflow: string,
-	state: string, -- "pass" | "fail" | "pending" | "skip"
-	url: string,
-	started: number?,
-	finished: number?,
-}
+local function nodes(v: any): { any }
+	if type(v) == "table" then
+		return list(v.nodes)
+	end
+	return {}
+end
 
+local function count(v: any): number
+	if type(v) == "table" then
+		return tonumber(v.totalCount) or tonumber(v.issueCount) or 0
+	end
+	return 0
+end
+
+local function split_repo(repo: string): (string, string)
+	local owner, name = string.match(repo, "^([^/]+)/(.+)$")
+	return owner or repo, name or ""
+end
+
+local function labels(v: any): { any }
+	local out = {}
+	for _, l in nodes(v) do
+		if type(l) == "table" and type(l.name) == "string" then
+			table.insert(out, { name = l.name, color = str(l.color) })
+		end
+	end
+	if #out == 0 then
+		for _, l in list(v) do
+			if type(l) == "table" and type(l.name) == "string" then
+				table.insert(out, { name = l.name, color = str(l.color) })
+			end
+		end
+	end
+	return out
+end
+
+-- Checks ----------------------------------------------------------------------
+
+-- One check of a status rollup: CheckRun or StatusContext, with `state` one
+-- of "pass", "fail", "pending", "skip".
 local FAIL = { FAILURE = true, TIMED_OUT = true, CANCELLED = true, ACTION_REQUIRED = true, STARTUP_FAILURE = true, ERROR = true }
 local SKIP = { SKIPPED = true, NEUTRAL = true, STALE = true }
 
-local function check_of(c: any): Check
+local function check_of(c: any): any
 	if c.__typename == "StatusContext" then
 		local s = str(c.state)
 		return {
@@ -37,7 +67,6 @@ local function check_of(c: any): Check
 			state = if s == "SUCCESS" then "pass" elseif FAIL[s] then "fail" else "pending",
 			url = str(c.targetUrl),
 			started = epoch(c.startedAt or c.createdAt),
-			finished = nil,
 		}
 	end
 	local status, conclusion = str(c.status), str(c.conclusion)
@@ -55,25 +84,20 @@ local function check_of(c: any): Check
 	}
 end
 
-function M.checks(rollup: any): { Check }
+function M.checks(rollup: any): { any }
 	local out = {}
 	for _, c in list(rollup) do
 		if type(c) == "table" then
-			table.insert(out, check_of(c))
+			local check = check_of(c)
+			check.id = tostring(#out + 1)
+			table.insert(out, check)
 		end
 	end
-	local order = { fail = 1, pending = 2, pass = 3, skip = 4 }
-	table.sort(out, function(a, b)
-		if a.state ~= b.state then
-			return order[a.state] < order[b.state]
-		end
-		return a.name < b.name
-	end)
 	return out
 end
 
 -- The checks summed up: "fail", "pending", "pass" or "" (none), and counts.
-function M.ci(checks: { Check }): (string, { [string]: number })
+function M.ci(checks: { any }): (string, { [string]: number })
 	local n = { pass = 0, fail = 0, pending = 0, skip = 0 }
 	for _, c in checks do
 		n[c.state] += 1
@@ -88,15 +112,19 @@ function M.ci(checks: { Check }): (string, { [string]: number })
 	return "", n
 end
 
-local function labels(v: any): { string }
-	local out = {}
-	for _, l in list(v) do
-		if type(l) == "table" and type(l.name) == "string" then
-			table.insert(out, l.name)
-		end
+-- A rollup's overall state (`SUCCESS`, `FAILURE`, …) as "pass", "fail", "pending" or "".
+local function rollup_state(s: string): string
+	if s == "SUCCESS" then
+		return "pass"
+	elseif s == "FAILURE" or s == "ERROR" then
+		return "fail"
+	elseif s == "PENDING" or s == "EXPECTED" then
+		return "pending"
 	end
-	return out
+	return ""
 end
+
+-- Repository ------------------------------------------------------------------
 
 -- The repository of the folder `cwd`, as OWNER/NAME.
 function M.repo_of(cwd: string, done: (string?, any) -> ())
@@ -111,52 +139,303 @@ function M.repo_of(cwd: string, done: (string?, any) -> ())
 	end)
 end
 
--- Pull requests -------------------------------------------------------------
+local TREE_FIELDS = "entries { name type path object { ... on Blob { byteSize isBinary } } }"
 
--- The check rollup costs GitHub about 0.1 s a pull request, so only open
--- ones (where checks still matter) ask for it.
-local PR_LIST = "number,title,author,isDraft,headRefName,baseRefName,updatedAt,reviewDecision,state,url,labels"
+-- Directories first, then files, each by name ignoring case, as GitHub lists them.
+local function entries_of(tree: any): { any }
+	local out = {}
+	if type(tree) ~= "table" then
+		return out
+	end
+	for _, e in list(tree.entries) do
+		local kind = str(e.type)
+		table.insert(out, {
+			id = str(e.path),
+			name = str(e.name),
+			path = str(e.path),
+			dir = kind == "tree",
+			submodule = kind == "commit",
+			size = if type(e.object) == "table" then tonumber(e.object.byteSize) else nil,
+		})
+	end
+	table.sort(out, function(a, b)
+		if a.dir ~= b.dir then
+			return a.dir
+		end
+		return string.lower(a.name) < string.lower(b.name)
+	end)
+	return out
+end
 
-local function pr_row(p: any): any
-	local checks = M.checks(p.statusCheckRollup)
-	local ci = M.ci(checks)
+local REPO_QUERY = [[
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner description homepageUrl stargazerCount forkCount viewerHasStarred isPrivate isArchived isFork url
+    parent { nameWithOwner }
+    watchers { totalCount }
+    licenseInfo { spdxId name }
+    repositoryTopics(first: 20) { nodes { topic { name } } }
+    defaultBranchRef { name }
+    issues(states: OPEN) { totalCount }
+    pullRequests(states: OPEN) { totalCount }
+    branches: refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) { totalCount nodes { name } }
+    tags: refs(refPrefix: "refs/tags/", first: 0) { totalCount }
+    releases(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes { name tagName createdAt } }
+  }
+}]]
+
+-- The repository's header facts, counts and branches.
+function M.repo(repo: string, done: (any, any) -> ())
+	local owner, name = split_repo(repo)
+	gh.graphql(REPO_QUERY, { owner = owner, name = name }, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local r = d.repository
+		if type(r) ~= "table" then
+			return done(nil, { kind = "failed", text = "Could not find " .. repo .. "." })
+		end
+		local topics = {}
+		for _, t in nodes(r.repositoryTopics) do
+			if type(t.topic) == "table" then
+				table.insert(topics, str(t.topic.name))
+			end
+		end
+		local branches = {}
+		for _, b in nodes(r.branches) do
+			table.insert(branches, str(b.name))
+		end
+		local default = if type(r.defaultBranchRef) == "table" then str(r.defaultBranchRef.name) else ""
+		local release = nodes(r.releases)[1]
+		done({
+			repo = str(r.nameWithOwner),
+			description = str(r.description),
+			homepage = str(r.homepageUrl),
+			stars = tonumber(r.stargazerCount) or 0,
+			forks = tonumber(r.forkCount) or 0,
+			watchers = count(r.watchers),
+			starred = r.viewerHasStarred == true,
+			private = r.isPrivate == true,
+			archived = r.isArchived == true,
+			parent = if type(r.parent) == "table" then str(r.parent.nameWithOwner) else nil,
+			license = if type(r.licenseInfo) == "table" then str(r.licenseInfo.name) else nil,
+			topics = topics,
+			default_branch = default,
+			open_issues = count(r.issues),
+			open_pulls = count(r.pullRequests),
+			branches = branches,
+			branch_count = count(r.branches),
+			tag_count = count(r.tags),
+			release_count = count(r.releases),
+			release = if release then { name = str(release.name), tag = str(release.tagName), created = epoch(release.createdAt) } else nil,
+			url = str(r.url),
+		}, nil)
+	end)
+end
+
+-- The entries of directory `path` ("" for the root) at `ref`.
+function M.tree(repo: string, ref: string, path: string, done: (any, any) -> ())
+	local owner, name = split_repo(repo)
+	local q = "query($owner: String!, $name: String!, $expr: String!) { repository(owner: $owner, name: $name) { object(expression: $expr) { ... on Tree { "
+		.. TREE_FIELDS
+		.. " } } } }"
+	gh.graphql(q, { owner = owner, name = name, expr = ref .. ":" .. path }, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local obj = if type(d.repository) == "table" then d.repository.object else nil
+		if type(obj) ~= "table" then
+			return done(nil, { kind = "failed", text = "No folder " .. (if path == "" then "/" else path) .. " on " .. ref .. "." })
+		end
+		done(entries_of(obj), nil)
+	end)
+end
+
+local function quote(s: string): string
+	return '"' .. string.gsub(string.gsub(s, "\\", "\\\\"), '"', '\\"') .. '"'
+end
+
+local function commit_of(c: any): any
+	if type(c) ~= "table" then
+		return nil
+	end
+	local author = if type(c.author) == "table" then c.author else {}
+	local user = if type(author.user) == "table" then str(author.user.login) else ""
 	return {
-		id = tostring(p.number),
-		number = p.number,
-		title = str(p.title),
-		author = login(p.author),
-		draft = p.isDraft == true,
-		head = str(p.headRefName),
-		base = str(p.baseRefName),
-		updated = epoch(p.updatedAt),
-		review = str(p.reviewDecision),
-		state = str(p.state),
-		ci = ci,
-		url = str(p.url),
-		labels = labels(p.labels),
+		oid = str(c.oid),
+		sha = string.sub(str(c.oid), 1, 7),
+		message = str(c.messageHeadline),
+		time = epoch(c.committedDate),
+		author = if user ~= "" then user else str(author.name),
+		avatar = if type(author.user) == "table" then str(author.user.avatarUrl) else nil,
+		ci = if type(c.statusCheckRollup) == "table" then rollup_state(str(c.statusCheckRollup.state)) else "",
+		url = str(c.url),
 	}
 end
 
-function M.pulls(repo: string, filter: string, done: (any, any) -> ())
-	gh.json(
-		{ "pr", "list", "-R", repo, "--state", filter, "--limit", "100", "--json", if filter == "open" then PR_LIST .. ",statusCheckRollup" else PR_LIST },
-		nil,
-		function(data, problem)
-			if problem then
-				return done(nil, problem)
-			end
-			local rows = {}
-			for _, p in list(data) do
-				table.insert(rows, pr_row(p))
-			end
-			done(rows, nil)
+-- What GitHub shows around a folder's listing: the latest commit that touched
+-- it, each entry's latest commit, the commit count and the README text.
+function M.tree_details(repo: string, ref: string, path: string, entries: { any }, done: (any, any) -> ())
+	local owner, name = split_repo(repo)
+	local parts = {}
+	for i, e in entries do
+		if i > 150 then
+			break
 		end
-	)
+		table.insert(parts, "e" .. i .. ": history(first: 1, path: " .. quote(e.path) .. ") { nodes { messageHeadline committedDate } }")
+	end
+	local readme
+	for _, e in entries do
+		if not e.dir and string.match(string.lower(e.name), "^readme%.?m?a?r?k?d?o?w?n?$") then
+			readme = e.path
+			break
+		end
+	end
+	local latest = if path == "" then "history(first: 1)" else "history(first: 1, path: " .. quote(path) .. ")"
+	local q = "query($owner: String!, $name: String!, $ref: String!, $readme: String!) { repository(owner: $owner, name: $name) { "
+		.. "commit: object(expression: $ref) { ... on Commit { total: history(first: 0) { totalCount } "
+		.. "latest: " .. latest .. " { nodes { oid messageHeadline committedDate url author { name user { login avatarUrl } } statusCheckRollup { state } } } "
+		.. table.concat(parts, " ")
+		.. " } } readme: object(expression: $readme) { ... on Blob { text } } } }"
+	gh.graphql(q, { owner = owner, name = name, ref = ref, readme = ref .. ":" .. (readme or "README.md") }, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local r = if type(d.repository) == "table" then d.repository else {}
+		local c = if type(r.commit) == "table" then r.commit else {}
+		local last = {}
+		for i, e in entries do
+			local h = nodes(c["e" .. i])[1]
+			if h then
+				last[e.path] = { message = str(h.messageHeadline), time = epoch(h.committedDate) }
+			end
+		end
+		done({
+			latest = commit_of(nodes(c.latest)[1]),
+			commits = count(c.total),
+			last = last,
+			readme = if readme and type(r.readme) == "table" then str(r.readme.text) else nil,
+			readme_name = readme,
+		}, nil)
+	end)
 end
 
+-- A file's text at `ref`, or why it has none to show.
+function M.blob(repo: string, ref: string, path: string, done: (any, any) -> ())
+	local owner, name = split_repo(repo)
+	local q = "query($owner: String!, $name: String!, $expr: String!) { repository(owner: $owner, name: $name) { object(expression: $expr) { ... on Blob { text byteSize isBinary isTruncated } } } }"
+	gh.graphql(q, { owner = owner, name = name, expr = ref .. ":" .. path }, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local b = if type(d.repository) == "table" then d.repository.object else nil
+		if type(b) ~= "table" then
+			return done(nil, { kind = "failed", text = "No file " .. path .. " on " .. ref .. "." })
+		end
+		done({
+			text = if b.isBinary == true then nil else str(b.text),
+			size = tonumber(b.byteSize) or 0,
+			binary = b.isBinary == true,
+			truncated = b.isTruncated == true,
+		}, nil)
+	end)
+end
+
+-- Issue and pull request lists --------------------------------------------------
+
+local SEARCH_QUERY = [[
+query($q: String!, $open: String!, $closed: String!, $after: String) {
+  open: search(query: $open, type: ISSUE, first: 0) { issueCount }
+  closed: search(query: $closed, type: ISSUE, first: 0) { issueCount }
+  list: search(query: $q, type: ISSUE, first: 50, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue { number title state stateReason createdAt closedAt updatedAt url author { login avatarUrl } labels(first: 6) { nodes { name color } } comments { totalCount } assignees(first: 3) { nodes { login avatarUrl } } }
+      ... on PullRequest { number title state isDraft createdAt closedAt mergedAt updatedAt url author { login avatarUrl } labels(first: 6) { nodes { name color } } comments { totalCount } reviewDecision headRefName assignees(first: 3) { nodes { login avatarUrl } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+    }
+  }
+}]]
+
+-- One page of issues or pull requests (`kind` "issue" or "pr") in `state`
+-- ("open" or "closed"), narrowed by GitHub search `text`, with the open and
+-- closed counts for the same search.
+function M.search(repo: string, kind: string, state: string, text: string, after: string?, done: (any, any) -> ())
+	local base = "repo:" .. repo .. " is:" .. kind .. (if text ~= "" then " " .. text else "")
+	gh.graphql(SEARCH_QUERY, {
+		q = base .. " is:" .. state .. " sort:created-desc",
+		open = base .. " is:open",
+		closed = base .. " is:closed",
+		after = after,
+	}, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local rows = {}
+		local l = if type(d.list) == "table" then d.list else {}
+		for _, n in nodes(l) do
+			if type(n) == "table" and n.number then
+				local commit = nodes(n.commits)[1]
+				local rollup = if commit and type(commit.commit) == "table" and type(commit.commit.statusCheckRollup) == "table"
+					then str(commit.commit.statusCheckRollup.state)
+					else ""
+				local assignees = {}
+				for _, a in nodes(n.assignees) do
+					table.insert(assignees, { login = str(a.login), avatar = str(a.avatarUrl) })
+				end
+				table.insert(rows, {
+					id = tostring(n.number),
+					number = n.number,
+					pr = n.__typename == "PullRequest",
+					title = str(n.title),
+					state = str(n.state),
+					reason = str(n.stateReason),
+					draft = n.isDraft == true,
+					author = login(n.author),
+					avatar = if type(n.author) == "table" then str(n.author.avatarUrl) else nil,
+					created = epoch(n.createdAt),
+					closed = epoch(n.closedAt),
+					merged = epoch(n.mergedAt),
+					labels = labels(n.labels),
+					comments = count(n.comments),
+					review = str(n.reviewDecision),
+					ci = rollup_state(rollup),
+					assignees = assignees,
+					url = str(n.url),
+				})
+			end
+		end
+		local info = if type(l.pageInfo) == "table" then l.pageInfo else {}
+		done({
+			rows = rows,
+			open = count(d.open),
+			closed = count(d.closed),
+			total = count(l),
+			cursor = if info.hasNextPage == true then str(info.endCursor) else nil,
+		}, nil)
+	end)
+end
+
+-- One pull request --------------------------------------------------------------
+
 local PR_VIEW = "number,title,body,author,state,isDraft,headRefName,baseRefName,mergeable,mergeStateStatus,"
-	.. "reviewDecision,reviews,comments,statusCheckRollup,files,additions,deletions,changedFiles,url,"
-	.. "createdAt,updatedAt,labels,assignees,reviewRequests,commits"
+	.. "reviewDecision,latestReviews,reviews,comments,statusCheckRollup,files,additions,deletions,changedFiles,url,"
+	.. "createdAt,updatedAt,mergedAt,closedAt,mergedBy,labels,assignees,reviewRequests,commits,milestone"
+
+local function people(v: any): { string }
+	local out = {}
+	for _, p in list(v) do
+		if type(p) == "table" then
+			local name = str(p.login or p.name or p.slug)
+			if name ~= "" then
+				table.insert(out, name)
+			end
+		end
+	end
+	return out
+end
 
 function M.pull(repo: string, number: number, done: (any, any) -> ())
 	gh.json({ "pr", "view", tostring(number), "-R", repo, "--json", PR_VIEW }, nil, function(p, problem)
@@ -168,6 +447,7 @@ function M.pull(repo: string, number: number, done: (any, any) -> ())
 			table.insert(timeline, {
 				id = str(c.id),
 				author = login(c.author),
+				role = string.lower(str(c.authorAssociation)),
 				body = str(c.body),
 				time = epoch(c.createdAt),
 				kind = "comment",
@@ -179,6 +459,7 @@ function M.pull(repo: string, number: number, done: (any, any) -> ())
 				table.insert(timeline, {
 					id = str(r.id),
 					author = login(r.author),
+					role = string.lower(str(r.authorAssociation)),
 					body = str(r.body),
 					time = epoch(r.submittedAt),
 					kind = "review",
@@ -199,13 +480,33 @@ function M.pull(repo: string, number: number, done: (any, any) -> ())
 				change = string.lower(str(f.changeType)),
 			})
 		end
-		local requested = {}
-		for _, r in list(p.reviewRequests) do
-			if type(r) == "table" then
-				table.insert(requested, str(r.login or r.name or r.slug))
+		local commits = {}
+		for _, c in list(p.commits) do
+			local authors = list(c.authors)
+			local who = if type(authors[1]) == "table" then str(authors[1].login or authors[1].name) else ""
+			table.insert(commits, {
+				id = str(c.oid),
+				sha = string.sub(str(c.oid), 1, 7),
+				message = str(c.messageHeadline),
+				author = who,
+				time = epoch(c.committedDate or c.authoredDate),
+			})
+		end
+		local reviewers = {}
+		local seen = {}
+		for _, r in list(p.latestReviews) do
+			local who = login(r.author)
+			if not seen[who] then
+				seen[who] = true
+				table.insert(reviewers, { login = who, state = str(r.state) })
 			end
 		end
-		local checks = M.checks(p.statusCheckRollup)
+		for _, who in people(p.reviewRequests) do
+			if not seen[who] then
+				seen[who] = true
+				table.insert(reviewers, { login = who, state = "PENDING" })
+			end
+		end
 		done({
 			kind = "pr",
 			repo = repo,
@@ -222,15 +523,19 @@ function M.pull(repo: string, number: number, done: (any, any) -> ())
 			review = str(p.reviewDecision),
 			additions = tonumber(p.additions) or 0,
 			deletions = tonumber(p.deletions) or 0,
-			commits = #list(p.commits),
 			url = str(p.url),
 			created = epoch(p.createdAt),
-			updated = epoch(p.updatedAt),
+			merged = epoch(p.mergedAt),
+			closed = epoch(p.closedAt),
+			merged_by = if type(p.mergedBy) == "table" then login(p.mergedBy) else nil,
 			labels = labels(p.labels),
-			requested = requested,
+			assignees = people(p.assignees),
+			milestone = if type(p.milestone) == "table" then str(p.milestone.title) else nil,
+			reviewers = reviewers,
 			timeline = timeline,
 			files = files,
-			checks = checks,
+			commits = commits,
+			checks = M.checks(p.statusCheckRollup),
 		}, nil)
 	end)
 end
@@ -261,37 +566,12 @@ function M.diff(repo: string, number: number, done: (any, any) -> ())
 	end)
 end
 
--- Issues --------------------------------------------------------------------
-
-function M.issues(repo: string, filter: string, done: (any, any) -> ())
-	gh.json({
-		"issue", "list", "-R", repo, "--state", filter, "--limit", "100",
-		"--json", "number,title,author,labels,updatedAt,state,url,assignees",
-	}, nil, function(data, problem)
-		if problem then
-			return done(nil, problem)
-		end
-		local rows = {}
-		for _, i in list(data) do
-			table.insert(rows, {
-				id = tostring(i.number),
-				number = i.number,
-				title = str(i.title),
-				author = login(i.author),
-				labels = labels(i.labels),
-				updated = epoch(i.updatedAt),
-				state = str(i.state),
-				url = str(i.url),
-			})
-		end
-		done(rows, nil)
-	end)
-end
+-- One issue ---------------------------------------------------------------------
 
 function M.issue(repo: string, number: number, done: (any, any) -> ())
 	gh.json({
 		"issue", "view", tostring(number), "-R", repo,
-		"--json", "number,title,body,author,state,stateReason,labels,assignees,comments,createdAt,updatedAt,url",
+		"--json", "number,title,body,author,state,stateReason,labels,assignees,comments,createdAt,updatedAt,closedAt,url,milestone",
 	}, nil, function(i, problem)
 		if problem then
 			return done(nil, problem)
@@ -301,14 +581,11 @@ function M.issue(repo: string, number: number, done: (any, any) -> ())
 			table.insert(timeline, {
 				id = str(c.id),
 				author = login(c.author),
+				role = string.lower(str(c.authorAssociation)),
 				body = str(c.body),
 				time = epoch(c.createdAt),
 				kind = "comment",
 			})
-		end
-		local assignees = {}
-		for _, a in list(i.assignees) do
-			table.insert(assignees, login(a))
 		end
 		done({
 			kind = "issue",
@@ -320,16 +597,17 @@ function M.issue(repo: string, number: number, done: (any, any) -> ())
 			state = str(i.state),
 			reason = str(i.stateReason),
 			labels = labels(i.labels),
-			assignees = assignees,
+			assignees = people(i.assignees),
+			milestone = if type(i.milestone) == "table" then str(i.milestone.title) else nil,
 			created = epoch(i.createdAt),
-			updated = epoch(i.updatedAt),
+			closed = epoch(i.closedAt),
 			url = str(i.url),
 			timeline = timeline,
 		}, nil)
 	end)
 end
 
--- Actions -------------------------------------------------------------------
+-- Actions -----------------------------------------------------------------------
 
 local function run_state(status: string, conclusion: string): string
 	status, conclusion = string.lower(status), string.lower(conclusion)
@@ -349,37 +627,74 @@ local function run_state(status: string, conclusion: string): string
 end
 M.run_state = run_state
 
-function M.runs(repo: string, filter: string, done: (any, any) -> ())
-	local args = {
-		"run", "list", "-R", repo, "--limit", "60",
-		"--json", "databaseId,displayTitle,workflowName,status,conclusion,headBranch,event,createdAt,updatedAt,number,url",
-	}
-	if filter == "failed" then
-		table.insert(args, "--status")
-		table.insert(args, "failure")
-	elseif filter == "active" then
-		table.insert(args, "--status")
-		table.insert(args, "in_progress")
-	end
-	gh.json(args, nil, function(data, problem)
+-- The workflows of the repository, for the Actions sidebar.
+function M.workflows(repo: string, done: (any, any) -> ())
+	gh.json({ "api", "repos/" .. repo .. "/actions/workflows?per_page=100" }, nil, function(d, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local out = {}
+		for _, w in list(type(d) == "table" and d.workflows) do
+			if str(w.state) == "active" then
+				table.insert(out, { id = tostring(w.id), name = str(w.name), path = str(w.path) })
+			end
+		end
+		table.sort(out, function(a, b)
+			return string.lower(a.name) < string.lower(b.name)
+		end)
+		done(out, nil)
+	end)
+end
+
+local EVENT_WORD = {
+	push = "pushed by",
+	pull_request = "opened by",
+	schedule = "scheduled",
+	workflow_dispatch = "manually run by",
+	release = "released by",
+	dynamic = "run by",
+}
+
+-- Workflow runs, newest first: all of them or one workflow's, and `status`
+-- "" (any), "failure" or "in_progress".
+function M.runs(repo: string, workflow: string?, status: string, done: (any, any) -> ())
+	local path = if workflow then "repos/" .. repo .. "/actions/workflows/" .. workflow .. "/runs" else "repos/" .. repo .. "/actions/runs"
+	path ..= "?per_page=50" .. (if status ~= "" then "&status=" .. status else "")
+	gh.json({ "api", path }, nil, function(d, problem)
 		if problem then
 			return done(nil, problem)
 		end
 		local rows = {}
-		for _, r in list(data) do
-			local created, updated = epoch(r.createdAt), epoch(r.updatedAt)
+		for _, r in list(type(d) == "table" and d.workflow_runs) do
+			local created, updated = epoch(r.run_started_at or r.created_at), epoch(r.updated_at)
+			local head = if type(r.head_commit) == "table" then r.head_commit else {}
+			local prs = list(r.pull_requests)
+			local event = str(r.event)
+			local actor = login(r.triggering_actor or r.actor)
+			local what
+			if event == "pull_request" and type(prs[1]) == "table" then
+				what = "Pull request #" .. tostring(prs[1].number) .. " " .. (EVENT_WORD[event] or "by") .. " " .. actor
+			elseif event == "push" then
+				what = "Commit " .. string.sub(str(r.head_sha), 1, 7) .. " pushed by " .. actor
+			elseif event == "pull_request" then
+				what = "Pull request by " .. actor
+			else
+				what = (EVENT_WORD[event] or (string.gsub(event, "_", " "))) .. (if string.find(EVENT_WORD[event] or "", "by$") then " " .. actor else "")
+			end
 			table.insert(rows, {
-				id = tostring(r.databaseId),
-				run = r.databaseId,
-				title = str(r.displayTitle),
-				workflow = str(r.workflowName),
+				id = tostring(r.id),
+				run = r.id,
+				title = str(r.display_title or r.name),
+				workflow = str(r.name),
+				number = r.run_number,
 				state = run_state(str(r.status), str(r.conclusion)),
-				branch = str(r.headBranch),
-				event = str(r.event),
-				number = r.number,
+				branch = str(r.head_branch),
+				event = event,
+				what = what,
+				message = util.first_lines(str(head.message), 1),
 				created = created,
 				took = if created and updated then updated - created else nil,
-				url = str(r.url),
+				url = str(r.html_url),
 			})
 		end
 		done(rows, nil)
@@ -412,18 +727,10 @@ function M.run(repo: string, id: string, done: (any, any) -> ())
 				name = str(j.name),
 				state = run_state(str(j.status), str(j.conclusion)),
 				took = if a and b then b - a else nil,
-				started = a,
 				url = str(j.url),
 				steps = steps,
 			})
 		end
-		local order = { fail = 1, running = 2, queued = 3, cancelled = 4, pass = 5, skip = 6 }
-		table.sort(jobs, function(x, y)
-			if x.state ~= y.state then
-				return (order[x.state] or 9) < (order[y.state] or 9)
-			end
-			return x.name < y.name
-		end)
 		local created, updated = epoch(r.createdAt), epoch(r.updatedAt)
 		done({
 			kind = "run",
@@ -445,8 +752,37 @@ function M.run(repo: string, id: string, done: (any, any) -> ())
 	end)
 end
 
+-- One job's steps, for a pull request's Checks tab.
+function M.job(repo: string, id: string, done: (any, any) -> ())
+	gh.json({ "api", "repos/" .. repo .. "/actions/jobs/" .. id }, nil, function(j, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		local steps = {}
+		for _, s in list(j.steps) do
+			local a, b = epoch(s.started_at), epoch(s.completed_at)
+			table.insert(steps, {
+				name = str(s.name),
+				number = s.number,
+				state = run_state(str(s.status), str(s.conclusion)),
+				took = if a and b then b - a else nil,
+			})
+		end
+		local a, b = epoch(j.started_at), epoch(j.completed_at)
+		done({
+			id = tostring(j.id),
+			run = tostring(j.run_id),
+			name = str(j.name),
+			state = run_state(str(j.status), str(j.conclusion)),
+			took = if a and b then b - a else nil,
+			url = str(j.html_url),
+			steps = steps,
+		}, nil)
+	end)
+end
+
 -- The job's log: its failed steps when `failed`, else all of it. Lines lose
--- the job name gh puts first; the step name stays.
+-- the job and step names gh puts first.
 function M.job_log(repo: string, job: string, failed: boolean, done: (any, any) -> ())
 	local args = { "run", "view", "-R", repo, "--job", job, if failed then "--log-failed" else "--log" }
 	gh.run(args, nil, function(out, problem)
@@ -471,7 +807,7 @@ function M.job_log(repo: string, job: string, failed: boolean, done: (any, any) 
 	end)
 end
 
--- Inbox ---------------------------------------------------------------------
+-- Inbox -------------------------------------------------------------------------
 
 -- The web page of a notification's subject, from its API url.
 local function html_url(api: string, repo: string, kind: string): string
@@ -505,7 +841,7 @@ function M.notifications(all: boolean, done: (any, any) -> ())
 				repo = repo,
 				kind = kind,
 				title = str(subject.title),
-				reason = string.gsub(str(n.reason), "_", " "),
+				reason = (string.gsub(str(n.reason), "_", " ")),
 				unread = n.unread == true,
 				updated = epoch(n.updated_at),
 				number = tonumber(string.match(api, "/(%d+)$")),
@@ -529,7 +865,7 @@ function M.search_prs(qualifier: string, done: (any, any) -> ())
 		for _, p in list(data) do
 			local repo = if type(p.repository) == "table" then str(p.repository.nameWithOwner) else ""
 			table.insert(rows, {
-				id = repo .. "#" .. tostring(p.number),
+				id = (string.gsub(repo, "[^%w]", "_")) .. "_" .. tostring(p.number),
 				repo = repo,
 				kind = "PullRequest",
 				title = str(p.title),

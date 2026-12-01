@@ -1,16 +1,18 @@
 --!nonstrict
--- The `app` block: a repository's pull requests, issues and workflow runs,
--- and the inbox across repositories, read and changed through the GitHub CLI.
+-- The `app` block: a GitHub repository (Code, Issues, Pull requests,
+-- Actions) and the pages opened from it, read and changed through the
+-- GitHub CLI.
 
 local data = require("./lib/data")
 local gh = require("./lib/gh")
 local util = require("./lib/util")
-local views = require("./lib/views")
+local views = require("./lib/render")
 
 local TICK_MS = 20 * 1000 -- an open page with work in progress refreshes this often
-local LIST_TICKS = 6 -- the shown list refreshes every LIST_TICKS ticks
+local LIST_TICKS = 6 -- the list in view and the unread count refresh every LIST_TICKS ticks
 local RECENT_MAX = 12
 local LOG_LINES = 400
+local REPO_PATTERN = "^[%w%-%._]+/[%w%-%._]+$"
 
 -- A pane id survives Restart; the state object identifies this block run.
 local running: { [number]: any } = {}
@@ -47,44 +49,239 @@ local function guard(state: any, slot: string, fn: (...any) -> ()): (...any) -> 
 	end
 end
 
--- Lists ---------------------------------------------------------------------
-
-local function new_list(filter: string): any
-	return { rows = nil, problem = nil, loading = false, fetched = nil, filter = filter }
+local function new_search_list(): any
+	return { state = "open", query = "", rows = nil, open = nil, closed = nil, cursor = nil, loading = false, problem = nil, sel = nil }
 end
 
-local function keep_selection(state: any, tab: string)
-	local rows = state.lists[tab].rows or {}
-	for _, r in rows do
-		if r.id == state.sel[tab] then
+local function new_lists(): any
+	return {
+		issues = new_search_list(),
+		pulls = new_search_list(),
+		actions = { workflow = nil, status = "", rows = nil, workflows = nil, loading = false, problem = nil, sel = nil },
+	}
+end
+
+local function new_code(): any
+	return { ref = nil, path = "", entries = nil, details = nil, problem = nil, sel = nil, file = nil }
+end
+
+-- Repository: header facts and the Code tab ------------------------------------------
+
+local function first_id(rows: { any }?): string?
+	if rows and rows[1] then
+		return rows[1].id
+	end
+	return nil
+end
+
+local function load_code(state: any)
+	local code = state.code
+	if not state.repo or not code.ref then
+		return
+	end
+	local repo, ref, path = state.repo, code.ref, code.path
+	code.loading = true
+	data.tree(repo, ref, path, guard(state, "code", function(entries, problem)
+		code.loading = false
+		if problem then
+			code.problem = problem
 			return
 		end
-	end
-	state.sel[tab] = if rows[1] then rows[1].id else nil
+		code.entries, code.problem, code.details = entries, nil, nil
+		if code.sel ~= "up" and not (code.sel and entries[tonumber(code.sel) or 0]) then
+			code.sel = if path ~= "" then "up" elseif entries[1] then "1" else nil
+		end
+		data.tree_details(repo, ref, path, entries, guard(state, "code.details", function(details, _)
+			if state.code == code and code.path == path and code.ref == ref then
+				code.details = details
+			end
+		end))
+	end))
 end
 
+local function load_info(state: any)
+	if not state.repo then
+		return
+	end
+	local repo = state.repo
+	data.repo(repo, guard(state, "info", function(info, problem)
+		if problem then
+			state.info_problem = problem
+			return
+		end
+		state.info, state.info_problem = info, nil
+		if not state.code.ref then
+			state.code.ref = info.default_branch
+			if state.tab == "code" then
+				load_code(state)
+			end
+		end
+	end))
+end
+
+local function open_file(state: any, path: string)
+	local code = state.code
+	local f = { path = path }
+	code.file = f
+	data.blob(state.repo, code.ref, path, guard(state, "file", function(blob, problem)
+		f.blob, f.problem = blob, problem
+	end))
+end
+
+local function set_path(state: any, path: string)
+	local code = state.code
+	code.path, code.file, code.entries, code.details, code.problem = path, nil, nil, nil, nil
+	code.sel = nil
+	load_code(state)
+end
+
+local function code_up(state: any): boolean
+	local code = state.code
+	if code.file then
+		code.file = nil
+		return true
+	elseif code.path ~= "" then
+		local parent = string.match(code.path, "^(.*)/[^/]+$") or ""
+		local from = code.path
+		set_path(state, parent)
+		code.came_from = from
+		return true
+	end
+	return false
+end
+
+local function open_entry(state: any, id: string?)
+	local code = state.code
+	if id == "up" then
+		code_up(state)
+		return
+	end
+	local e = code.entries and code.entries[tonumber(id or "") or 0]
+	if not e then
+		return
+	end
+	if e.dir then
+		set_path(state, e.path)
+	elseif e.submodule then
+		state.cx:toast("info", e.name .. " is a submodule")
+	else
+		open_file(state, e.path)
+	end
+end
+
+-- Lists -------------------------------------------------------------------------------
+
 local function load_list(state: any, tab: string)
+	if not state.repo then
+		return
+	end
 	local L = state.lists[tab]
-	if tab ~= "inbox" and not state.repo then
+	if not L then
 		return
 	end
 	L.loading = true
-	local done = guard(state, "list." .. tab, function(rows, problem)
+	if tab == "actions" then
+		if not L.workflows then
+			data.workflows(state.repo, guard(state, "workflows", function(w, _)
+				L.workflows = w or {}
+			end))
+		end
+		data.runs(state.repo, L.workflow, L.status, guard(state, "list.actions", function(rows, problem)
+			L.loading = false
+			if problem then
+				L.problem = problem
+				return
+			end
+			L.rows, L.problem, L.fetched = rows, nil, os.time()
+			local found = false
+			for _, r in rows do
+				found = found or r.id == L.sel
+			end
+			if not found then
+				L.sel = first_id(rows)
+			end
+		end))
+		return
+	end
+	local kind = if tab == "pulls" then "pr" else "issue"
+	data.search(state.repo, kind, L.state, L.query, nil, guard(state, "list." .. tab, function(page, problem)
 		L.loading = false
 		if problem then
 			L.problem = problem
 			return
 		end
-		L.rows, L.problem, L.fetched = rows, nil, os.time()
-		keep_selection(state, tab)
+		L.rows, L.open, L.closed, L.cursor, L.problem, L.fetched = page.rows, page.open, page.closed, page.cursor, nil, os.time()
+		if state.info and L.query == "" then
+			if tab == "issues" then
+				state.info.open_issues = page.open
+			else
+				state.info.open_pulls = page.open
+			end
+		end
+		local found = false
+		for _, r in page.rows do
+			found = found or r.id == L.sel
+		end
+		if not found then
+			L.sel = first_id(page.rows)
+		end
+	end))
+end
+
+local function load_more(state: any, tab: string)
+	local L = state.lists[tab]
+	if not L or not L.cursor or L.more_loading or tab == "actions" then
+		return
+	end
+	L.more_loading = true
+	local kind = if tab == "pulls" then "pr" else "issue"
+	data.search(state.repo, kind, L.state, L.query, L.cursor, guard(state, "more." .. tab, function(page, problem)
+		L.more_loading = false
+		if problem then
+			state.cx:toast("error", problem.text)
+			return
+		end
+		for _, r in page.rows do
+			table.insert(L.rows, r)
+		end
+		L.cursor = page.cursor
+	end))
+end
+
+local function load_tab(state: any, tab: string)
+	if tab == "code" then
+		if not state.code.entries then
+			load_code(state)
+		end
+	else
+		load_list(state, tab)
+	end
+end
+
+-- Inbox -------------------------------------------------------------------------------
+
+local function load_inbox(state: any)
+	local L = state.inbox
+	L.loading = true
+	local done = guard(state, "inbox", function(rows, problem)
+		L.loading = false
+		if problem then
+			L.problem = problem
+			return
+		end
+		L.rows, L.problem = rows, nil
+		if L.filter == "unread" then
+			state.unread = #rows
+		end
+		local found = false
+		for _, r in rows do
+			found = found or r.id == L.sel
+		end
+		if not found then
+			L.sel = first_id(rows)
+		end
 	end)
-	if tab == "pulls" then
-		data.pulls(state.repo, L.filter, done)
-	elseif tab == "issues" then
-		data.issues(state.repo, L.filter, done)
-	elseif tab == "actions" then
-		data.runs(state.repo, L.filter, done)
-	elseif L.filter == "review" then
+	if L.filter == "review" then
 		data.search_prs("--review-requested=@me", done)
 	elseif L.filter == "mine" then
 		data.search_prs("--author=@me", done)
@@ -93,56 +290,96 @@ local function load_list(state: any, tab: string)
 	end
 end
 
-local function selected_row(state: any): any
-	local L = state.lists[state.tab]
-	for _, r in L.rows or {} do
-		if r.id == state.sel[state.tab] then
-			return r
+local function load_unread(state: any)
+	data.notifications(false, guard(state, "unread", function(rows, _)
+		if rows then
+			state.unread = #rows
+		end
+	end))
+end
+
+-- Pages -------------------------------------------------------------------------------
+
+local function sync_page(state: any)
+	state.page = state.pages[#state.pages]
+end
+
+local function find_check(page: any): any
+	for _, c in page.data.checks do
+		if c.id == page.check then
+			return c
 		end
 	end
 	return nil
 end
 
--- Pages ---------------------------------------------------------------------
-
 local function load_diff(state: any)
 	local page = state.page
 	page.diff_problem = nil
 	data.diff(page.repo, page.number, guard(state, "diff", function(files, problem)
-		if state.page ~= page then
-			return
-		end
 		page.diff, page.diff_problem = files, problem
 	end))
 end
 
-local function load_log(state: any)
+-- The steps of the check selected on a pull request's Checks tab.
+local function load_check_job(state: any)
 	local page = state.page
-	if not page or page.kind ~= "run" or not page.data or not page.job then
+	local c = page.data and find_check(page)
+	page.log = nil
+	if not c then
+		page.job = nil
 		return
 	end
-	local job
-	for _, j in page.data.jobs do
-		if j.id == page.job then
-			job = j
-		end
+	local job_id = string.match(c.url, "/actions/runs/%d+/job/(%d+)")
+	if not job_id then
+		page.job = nil
+		return
 	end
-	if not job or (#job.steps == 0 and job.state ~= "running" and job.state ~= "queued") then
+	page.job = { id = job_id, name = c.name, state = c.state, loading = true }
+	local check_id = c.id
+	data.job(page.repo, job_id, guard(state, "checkjob", function(job, problem)
+		if page.check ~= check_id then
+			return
+		end
+		if problem then
+			page.job = { id = job_id, name = c.name, state = c.state, steps = {} }
+			page.log = { problem = problem }
+			return
+		end
+		page.job = job
+	end))
+end
+
+local function current_job(page: any): any
+	if page.kind == "run" and page.data then
+		for _, j in page.data.jobs do
+			if j.id == page.job then
+				return j
+			end
+		end
+		return nil
+	elseif page.kind == "pr" then
+		return page.job
+	end
+	return nil
+end
+
+local function load_log(state: any)
+	local page = state.page
+	local job = page and current_job(page)
+	if not job or not job.id or (job.steps and #job.steps == 0 and job.state ~= "running" and job.state ~= "queued") then
 		return
 	end
 	local failed = job.state == "fail"
-	page.log, page.log_problem, page.log_loading, page.log_failed = nil, nil, true, failed
-	local job_id = job.id
-	data.job_log(page.repo, job_id, failed, guard(state, "log", function(text, problem)
-		if state.page ~= page or page.job ~= job_id then
-			return
-		end
-		page.log_loading = false
+	local log = { loading = true, failed = failed }
+	page.log = log
+	data.job_log(page.repo, job.id, failed, guard(state, "log", function(text, problem)
+		log.loading = false
 		if problem then
-			page.log_problem = problem
+			log.problem = problem
 			return
 		end
-		page.log, page.log_hidden = util.last_lines(text, LOG_LINES)
+		log.text, log.hidden = util.last_lines(text, LOG_LINES)
 	end))
 end
 
@@ -151,17 +388,18 @@ local function load_page(state: any)
 	if not page then
 		return
 	end
+	if page.kind == "inbox" then
+		load_inbox(state)
+		return
+	end
 	page.loading = true
 	local done = guard(state, "page", function(d, problem)
-		if state.page ~= page then
-			return
-		end
 		page.loading = false
 		if problem then
 			page.problem = problem
 			return
 		end
-		page.data, page.problem, page.fetched = d, nil, os.time()
+		page.data, page.problem = d, nil
 		if page.kind == "pr" then
 			local found = false
 			for _, f in d.files do
@@ -170,15 +408,14 @@ local function load_page(state: any)
 			if not found then
 				page.file = if d.files[1] then d.files[1].path else nil
 			end
-			if not d.checks[tonumber(page.check or "") or 0] then
-				page.check = if d.checks[1] then "1" else nil
+			if not find_check(page) then
+				page.check = if d.checks[1] then d.checks[1].id else nil
+				if page.sub == "checks" then
+					load_check_job(state)
+				end
 			end
 		elseif page.kind == "run" then
-			local found = false
-			for _, j in d.jobs do
-				found = found or j.id == page.job
-			end
-			if not found then
+			if not current_job(page) then
 				page.job = if d.jobs[1] then d.jobs[1].id else nil
 				page.log = nil
 			end
@@ -196,12 +433,37 @@ local function load_page(state: any)
 	end
 end
 
-local function open_page(state: any, page: any)
+local function push_page(state: any, page: any)
 	page.sub = page.sub or "conversation"
-	state.page = page
+	table.insert(state.pages, page)
+	sync_page(state)
 	state.confirm = nil
+	state.search = nil
 	load_page(state)
 end
+
+local function pop_page(state: any)
+	table.remove(state.pages)
+	sync_page(state)
+	state.confirm = nil
+	if state.page then
+		load_page(state)
+	else
+		load_tab(state, state.tab)
+	end
+end
+
+local function set_sub(state: any, sub: string)
+	local page = state.page
+	page.sub = sub
+	if sub == "files" and not page.diff then
+		load_diff(state)
+	elseif sub == "checks" and page.data and not page.job then
+		load_check_job(state)
+	end
+end
+
+-- Repository switching ------------------------------------------------------------------
 
 local function remember(state: any, repo: string)
 	local out = { repo }
@@ -217,81 +479,117 @@ local function set_repo(state: any, repo: string)
 	if state.repo ~= repo then
 		state.repo = repo
 		state.repo_problem = nil
-		for _, tab in { "pulls", "issues", "actions" } do
-			local filter = state.lists[tab].filter
-			state.lists[tab] = new_list(filter)
-			state.sel[tab] = nil
-		end
+		state.info, state.info_problem = nil, nil
+		state.code = new_code()
+		state.lists = new_lists()
 	end
 	remember(state, repo)
-	state.page = nil
-	if state.tab == "inbox" then
-		state.tab = "pulls"
+	state.pages = {}
+	sync_page(state)
+	load_info(state)
+	if state.tab ~= "code" then
+		load_list(state, state.tab)
 	end
-	load_list(state, state.tab)
 end
 
--- Opens what a list row stands for: a page, or the browser for kinds without one.
-local function open_row(state: any, row: any)
-	if not row then
+-- Opening what a row stands for ------------------------------------------------------------
+
+local function open_row(state: any, id: string?)
+	if not id then
 		return
 	end
-	local tab = state.tab
-	if tab == "pulls" then
-		open_page(state, { kind = "pr", repo = state.repo, number = row.number })
-	elseif tab == "issues" then
-		open_page(state, { kind = "issue", repo = state.repo, number = row.number })
-	elseif tab == "actions" then
-		open_page(state, { kind = "run", repo = state.repo, id = row.id })
-	else
+	local page = state.page
+	if page and page.kind == "inbox" then
+		local row
+		for _, r in state.inbox.rows or {} do
+			if r.id == id then
+				row = r
+			end
+		end
+		if not row then
+			return
+		end
 		if row.unread and row.thread then
 			row.unread = false
+			state.unread = math.max(0, (state.unread or 1) - 1)
 			data.mark_read(row.thread, function() end)
 		end
 		if row.kind == "PullRequest" and row.number then
-			open_page(state, { kind = "pr", repo = row.repo, number = row.number })
+			push_page(state, { kind = "pr", repo = row.repo, number = row.number })
 		elseif row.kind == "Issue" and row.number then
-			open_page(state, { kind = "issue", repo = row.repo, number = row.number })
+			push_page(state, { kind = "issue", repo = row.repo, number = row.number })
 		else
 			state.cx:open(row.url)
 		end
+		return
+	end
+	if page and page.kind == "pr" and page.sub == "commits" then
+		state.cx:open("https://github.com/" .. page.repo .. "/commit/" .. id)
+		return
+	end
+	if page then
+		return
+	end
+	local tab = state.tab
+	if tab == "code" then
+		open_entry(state, id)
+	elseif tab == "issues" or tab == "pulls" then
+		local L = state.lists[tab]
+		for _, r in L.rows or {} do
+			if r.id == id then
+				push_page(state, { kind = if r.pr then "pr" else "issue", repo = state.repo, number = r.number })
+				return
+			end
+		end
+	elseif tab == "actions" then
+		push_page(state, { kind = "run", repo = state.repo, id = id })
 	end
 end
 
 -- The web page of what is in front of the user.
 local function current_url(state: any): string?
 	local page = state.page
+	local base = if state.repo then "https://github.com/" .. state.repo else nil
 	if page then
+		if page.kind == "inbox" then
+			return "https://github.com/notifications"
+		end
 		if page.data then
-			if page.kind == "run" and page.job and page.sub ~= "run" then
-				for _, j in page.data.jobs do
-					if j.id == page.job and j.url ~= "" then
-						return j.url
-					end
+			if page.kind == "pr" then
+				local suffix = ({ commits = "/commits", checks = "/checks", files = "/files" })[page.sub] or ""
+				return page.data.url .. suffix
+			elseif page.kind == "run" then
+				local j = current_job(page)
+				if j and j.url ~= "" then
+					return j.url
 				end
 			end
 			return page.data.url
 		end
 		return nil
 	end
-	local row = selected_row(state)
-	if row then
-		return row.url
+	if not base then
+		return nil
 	end
-	if state.repo then
-		local suffix = { pulls = "/pulls", issues = "/issues", actions = "/actions", inbox = "" }
-		if state.tab == "inbox" then
-			return "https://github.com/notifications"
+	if state.tab == "code" then
+		local code = state.code
+		if code.file then
+			return base .. "/blob/" .. (code.ref or "HEAD") .. "/" .. code.file.path
+		elseif code.path ~= "" then
+			return base .. "/tree/" .. (code.ref or "HEAD") .. "/" .. code.path
 		end
-		return "https://github.com/" .. state.repo .. suffix[state.tab]
+		return base
+	elseif state.tab == "actions" then
+		return base .. "/actions"
 	end
-	return nil
+	local L = state.lists[state.tab]
+	return base .. (if state.tab == "pulls" then "/pulls" else "/issues") .. (if L.state == "closed" then "?q=is%3Aclosed" else "")
 end
 
--- Mutations -----------------------------------------------------------------
+-- Mutations -------------------------------------------------------------------------------
 
 -- Runs `gh args…` for a change, with `label` in the head while it runs; on
--- success toasts `ok` and reloads the page and the list.
+-- success toasts `ok` and reloads what shows.
 local function mutate(state: any, label: string, args: { string }, opts: any, ok: string, after: ((string?) -> ())?)
 	if state.busy then
 		return
@@ -313,10 +611,17 @@ local function mutate(state: any, label: string, args: { string }, opts: any, ok
 		if after then
 			after(out)
 		end
-		load_page(state)
-		load_list(state, state.tab)
+		if state.page then
+			load_page(state)
+		else
+			load_tab(state, state.tab)
+		end
+		load_info(state)
 	end))
 end
+
+local REVIEW_FLAG = { comment = "--comment", approve = "--approve", changes = "--request-changes" }
+local REVIEW_DONE = { comment = "Review submitted", approve = "Approved", changes = "Changes requested" }
 
 local function submit_compose(state: any)
 	local m = state.modal
@@ -329,14 +634,12 @@ local function submit_compose(state: any)
 		end
 		local kind = if m.page_kind == "issue" then "issue" else "pr"
 		mutate(state, "Commenting…", { kind, "comment", n, "-R", m.repo, "--body-file", "-" }, { stdin = body }, "Comment posted")
-	elseif m.action == "approve" then
-		mutate(state, "Approving…", { "pr", "review", n, "-R", m.repo, "--approve", "--body-file", "-" }, { stdin = body }, "Approved #" .. n)
-	elseif m.action == "changes" then
-		if util.trim(body) == "" then
-			m.problem = "Say what should change."
+	elseif m.action == "review" then
+		if m.review ~= "approve" and util.trim(body) == "" then
+			m.problem = if m.review == "changes" then "Say what should change." else "Write something first."
 			return
 		end
-		mutate(state, "Requesting changes…", { "pr", "review", n, "-R", m.repo, "--request-changes", "--body-file", "-" }, { stdin = body }, "Changes requested on #" .. n)
+		mutate(state, "Submitting review…", { "pr", "review", n, "-R", m.repo, REVIEW_FLAG[m.review], "--body-file", "-" }, { stdin = body }, REVIEW_DONE[m.review] .. " on #" .. n)
 	elseif m.action == "new_issue" then
 		local title = util.trim(m.title.text)
 		if title == "" then
@@ -348,18 +651,19 @@ local function submit_compose(state: any)
 		mutate(state, "Creating issue…", { "issue", "create", "-R", m.repo, "--title", title, "--body-file", "-" }, { stdin = body }, "Issue created", function(out)
 			local number = tonumber(string.match(out or "", "/issues/(%d+)"))
 			if number then
-				open_page(state, { kind = "issue", repo = m.repo, number = number })
+				push_page(state, { kind = "issue", repo = m.repo, number = number })
 			end
 		end)
 	end
 end
 
-local function open_compose(state: any, action: string)
+local function open_compose(state: any, action: string, review: string?)
 	local page = state.page
 	local m = {
 		kind = "compose",
 		action = action,
-		repo = if page then page.repo else state.repo,
+		review = review or "comment",
+		repo = if page and page.repo then page.repo else state.repo,
 		number = if page then page.number else nil,
 		page_kind = if page then page.kind else nil,
 		body = util.field(),
@@ -390,6 +694,24 @@ local function run_confirm(state: any)
 	end
 end
 
+local function toggle_star(state: any)
+	local info = state.info
+	if not info or state.busy then
+		return
+	end
+	local starred = not info.starred
+	state.busy = if starred then "Starring…" else "Unstarring…"
+	gh.run({ "api", "-X", if starred then "PUT" else "DELETE", "user/starred/" .. state.repo }, nil, guard(state, "star", function(_, problem)
+		state.busy = nil
+		if problem then
+			state.cx:toast("error", problem.text)
+			return
+		end
+		info.starred = starred
+		info.stars += if starred then 1 else -1
+	end))
+end
+
 -- Page actions, by the name buttons and keys share.
 local function act(state: any, name: string)
 	local page = state.page
@@ -402,55 +724,102 @@ local function act(state: any, name: string)
 	elseif name == "refresh" or name == "retry" then
 		if page then
 			load_page(state)
-			if page.kind == "run" and page.log then
+			if page.log and page.log.text then
 				load_log(state)
 			end
 		else
-			load_list(state, state.tab)
+			load_info(state)
+			if state.tab == "code" then
+				if state.code.file then
+					open_file(state, state.code.file.path)
+				else
+					load_code(state)
+				end
+			else
+				load_list(state, state.tab)
+			end
 		end
+		load_unread(state)
 	elseif name == "back" then
-		state.page = nil
-		state.confirm = nil
-		load_list(state, state.tab)
+		if page then
+			pop_page(state)
+		else
+			code_up(state)
+		end
 	elseif name == "repo" then
-		local m = { kind = "repo", query = util.field(), matches = state.recent, index = 1 }
-		state.modal = m
+		state.modal = { kind = "repo", query = util.field(), matches = state.recent, index = 1 }
 		state.cx:frame({ { "focus", "layer.repo.query" } })
+	elseif name == "inbox" then
+		if not (page and page.kind == "inbox") then
+			push_page(state, { kind = "inbox" })
+		end
+	elseif name == "star" then
+		toggle_star(state)
+	elseif name == "fork" and state.repo then
+		state.cx:open("https://github.com/" .. state.repo .. "/fork")
+	elseif name == "clone" and state.repo then
+		state.cx:copy("https://github.com/" .. state.repo .. ".git")
+		state.cx:toast("info", "Clone URL copied")
+	elseif name == "raw" and state.code.file then
+		state.cx:open("https://github.com/" .. state.repo .. "/raw/" .. state.code.ref .. "/" .. state.code.file.path)
+	elseif name == "copy_path" and state.code.file then
+		state.cx:copy(state.code.file.path)
+		state.cx:toast("info", "Path copied")
+	elseif name == "commits" and state.repo then
+		state.cx:open("https://github.com/" .. state.repo .. "/commits/" .. (state.code.ref or "HEAD"))
 	elseif name == "new_issue" then
 		if state.repo then
 			open_compose(state, "new_issue")
 		end
+	elseif name == "more" then
+		load_more(state, state.tab)
 	elseif name == "mark_all" then
 		data.mark_all_read(guard(state, "mark", function(_, problem)
 			if problem then
 				state.cx:toast("error", problem.text)
 				return
 			end
-			state.cx:toast("success", "Marked every notification read")
-			load_list(state, "inbox")
+			state.cx:toast("success", "Marked every notification as read")
+			state.unread = 0
+			load_inbox(state)
 		end))
 	elseif not d or state.busy then
 		return
 	elseif name == "comment" then
 		open_compose(state, "comment")
-	elseif page.kind == "pr" and d.state == "OPEN" then
-		if name == "approve" then
-			open_compose(state, "approve")
-		elseif name == "changes" then
-			open_compose(state, "changes")
-		elseif name == "merge" and not d.draft then
+	elseif name == "log" then
+		load_log(state)
+	elseif page.kind == "pr" then
+		local open = d.state == "OPEN"
+		if name == "review" and open then
+			open_compose(state, "review", "comment")
+		elseif name == "approve" and open then
+			open_compose(state, "review", "approve")
+		elseif name == "changes" and open then
+			open_compose(state, "review", "changes")
+		elseif name == "merge" and open and not d.draft then
 			state.confirm = { kind = "merge", number = d.number, repo = page.repo, base = d.base, method = state.merge_method, delete = state.delete_branch }
-		elseif name == "ready" and d.draft then
+		elseif name == "ready" and open and d.draft then
 			mutate(state, "Marking ready…", { "pr", "ready", tostring(d.number), "-R", page.repo }, nil, "#" .. d.number .. " is ready for review")
-		elseif name == "close" then
+		elseif name == "close" and open then
 			state.confirm = {
-				kind = "close", text = "Close #" .. d.number .. " without merging?", verb = "Close", icon = "x",
-				sub = "The branch stays; you can reopen it later.",
+				kind = "close", text = "Close pull request #" .. d.number .. "?", verb = "Close pull request", icon = "x",
+				sub = "Its branch stays; you can reopen it later.",
 				args = { "pr", "close", tostring(d.number), "-R", page.repo }, busy = "Closing…", ok = "Closed #" .. d.number,
 			}
+		elseif name == "reopen" and d.state == "CLOSED" then
+			mutate(state, "Reopening…", { "pr", "reopen", tostring(d.number), "-R", page.repo }, nil, "Reopened #" .. d.number)
+		elseif name == "open_run" or name == "details" then
+			local c = find_check(page)
+			if c then
+				local run, job = string.match(c.url, "/actions/runs/(%d+)/job/(%d+)")
+				if run and name == "open_run" then
+					push_page(state, { kind = "run", repo = page.repo, id = run, job = job })
+				elseif c.url ~= "" then
+					state.cx:open(c.url)
+				end
+			end
 		end
-	elseif page.kind == "pr" and name == "reopen" and d.state == "CLOSED" then
-		mutate(state, "Reopening…", { "pr", "reopen", tostring(d.number), "-R", page.repo }, nil, "Reopened #" .. d.number)
 	elseif page.kind == "issue" then
 		if name == "close" and d.state == "OPEN" then
 			state.confirm = {
@@ -469,17 +838,15 @@ local function act(state: any, name: string)
 			mutate(state, "Re-running…", { "run", "rerun", d.id, "-R", page.repo }, nil, "Re-running every job")
 		elseif name == "cancel_run" and active then
 			state.confirm = {
-				kind = "cancel_run", text = "Cancel this run?", verb = "Cancel run", icon = "stop",
+				kind = "cancel_run", text = "Cancel this workflow run?", verb = "Cancel run", icon = "stop",
 				sub = "Jobs in progress stop now.",
 				args = { "run", "cancel", d.id, "-R", page.repo }, busy = "Cancelling…", ok = "Run cancelled",
 			}
-		elseif name == "log" then
-			load_log(state)
 		end
 	end
 end
 
--- Selection -----------------------------------------------------------------
+-- Selection ---------------------------------------------------------------------------------
 
 local function move_in(rows: { any }, current: string?, step: number): string?
 	if #rows == 0 then
@@ -495,10 +862,49 @@ local function move_in(rows: { any }, current: string?, step: number): string?
 	return rows[to].id
 end
 
+local function code_rows(code: any): { any }
+	local rows = {}
+	if code.path ~= "" then
+		table.insert(rows, { id = "up" })
+	end
+	for i in code.entries or {} do
+		table.insert(rows, { id = tostring(i) })
+	end
+	return rows
+end
+
+local function reveal(state: any, path: string)
+	state.cx:frame({ { "reveal", path, "nearest" } })
+end
+
 local function move(state: any, step: number)
 	local page = state.page
 	if not page then
-		state.sel[state.tab] = move_in(state.lists[state.tab].rows or {}, state.sel[state.tab], step)
+		local tab = state.tab
+		if tab == "code" then
+			local code = state.code
+			if code.file then
+				return
+			end
+			code.sel = move_in(code_rows(code), code.sel, step)
+			if code.sel then
+				reveal(state, views.ROWS.code .. code.sel)
+			end
+		else
+			local L = state.lists[tab]
+			L.sel = move_in(L.rows or {}, L.sel, step)
+			if L.sel then
+				reveal(state, views.ROWS[tab] .. L.sel)
+			end
+		end
+		return
+	end
+	if page.kind == "inbox" then
+		local L = state.inbox
+		L.sel = move_in(L.rows or {}, L.sel, step)
+		if L.sel then
+			reveal(state, "main.view.list.r" .. L.sel)
+		end
 		return
 	end
 	local d = page.data
@@ -506,42 +912,29 @@ local function move(state: any, step: number)
 		return
 	end
 	if page.kind == "pr" and page.sub == "files" then
-		page.file = move_in(d.files, page.file, step)
-	elseif page.kind == "pr" and page.sub == "checks" then
-		local ids = {}
-		for i in d.checks do
-			table.insert(ids, { id = tostring(i) })
+		local rows = {}
+		for _, f in d.files do
+			table.insert(rows, { id = f.path })
 		end
-		page.check = move_in(ids, page.check, step)
+		page.file = move_in(rows, page.file, step)
+	elseif page.kind == "pr" and page.sub == "checks" then
+		local before = page.check
+		page.check = move_in(d.checks, page.check, step)
+		if page.check ~= before then
+			load_check_job(state)
+		end
+	elseif page.kind == "pr" and page.sub == "commits" then
+		local rows = {}
+		for i = #d.commits, 1, -1 do
+			table.insert(rows, d.commits[i])
+		end
+		page.commit = move_in(rows, page.commit, step)
 	elseif page.kind == "run" then
 		local before = page.job
 		page.job = move_in(d.jobs, page.job, step)
 		if page.job ~= before then
-			page.log, page.log_problem, page.log_loading = nil, nil, false
+			page.log = nil
 		end
-	end
-end
-
--- The run and job a check's details url names, when it is an Actions job.
-local function open_check(state: any)
-	local page = state.page
-	local c = page.data.checks[tonumber(page.check or "") or 0]
-	if not c then
-		return
-	end
-	local run, job = string.match(c.url, "/actions/runs/(%d+)/job/(%d+)")
-	if run then
-		open_page(state, { kind = "run", repo = page.repo, id = run, job = job })
-	elseif c.url ~= "" then
-		state.cx:open(c.url)
-	end
-end
-
-local function set_sub(state: any, sub: string)
-	local page = state.page
-	page.sub = sub
-	if sub == "files" and not page.diff then
-		load_diff(state)
 	end
 end
 
@@ -550,25 +943,51 @@ local function cycle(list: { string }, current: string, step: number): string
 	return list[(at - 1 + step) % #list + 1]
 end
 
-local function set_filter(state: any, filter: string)
-	local L = state.lists[state.tab]
-	if L.filter ~= filter then
-		L.filter = filter
-		L.rows = nil
-		L.problem = nil
-		load_list(state, state.tab)
-	end
-end
-
 local function set_tab(state: any, tab: string)
+	if state.tab == tab and not state.page then
+		return
+	end
 	state.tab = tab
+	state.search = nil
 	local L = state.lists[tab]
-	if not L.rows or not L.fetched or os.time() - L.fetched > 30 then
+	if tab == "code" then
+		load_tab(state, tab)
+	elseif not L.rows or not L.fetched or os.time() - L.fetched > 30 then
 		load_list(state, tab)
 	end
 end
 
--- Keys ----------------------------------------------------------------------
+local function set_list_state(state: any, tab: string, value: string)
+	local L = state.lists[tab]
+	if L.state ~= value then
+		L.state = value
+		L.rows, L.problem, L.sel = nil, nil, nil
+		load_list(state, tab)
+	end
+end
+
+local function set_actions_filter(state: any, workflow: string?, status: string?)
+	local L = state.lists.actions
+	if workflow ~= nil then
+		L.workflow = if workflow == "" then nil else workflow
+	end
+	if status ~= nil then
+		L.status = status
+	end
+	L.rows, L.problem, L.sel = nil, nil, nil
+	load_list(state, "actions")
+end
+
+local function set_inbox_filter(state: any, filter: string)
+	local L = state.inbox
+	if L.filter ~= filter then
+		L.filter = filter
+		L.rows, L.problem, L.sel = nil, nil, nil
+		load_inbox(state)
+	end
+end
+
+-- Keys --------------------------------------------------------------------------------------
 
 local function repo_matches(state: any)
 	local m = state.modal
@@ -593,10 +1012,7 @@ local function key_repo(state: any, key: any): boolean?
 		m.index = math.min(#m.matches, m.index + 1)
 	elseif key.name == "enter" then
 		local typed = util.trim(m.query.text)
-		local pick = if string.match(typed, "^[%w%-%._]+/[%w%-%._]+$") then typed else m.matches[m.index]
-		if typed ~= "" and not string.match(typed, "^[%w%-%._]+/[%w%-%._]+$") and not pick then
-			return true
-		end
+		local pick = if string.match(typed, REPO_PATTERN) then typed else m.matches[m.index]
 		if pick then
 			state.modal = nil
 			set_repo(state, pick)
@@ -609,6 +1025,8 @@ local function key_repo(state: any, key: any): boolean?
 	return true
 end
 
+local REVIEWS = { "comment", "approve", "changes" }
+
 local function key_compose(state: any, key: any): boolean?
 	local m = state.modal
 	if key.name == "escape" then
@@ -619,9 +1037,14 @@ local function key_compose(state: any, key: any): boolean?
 		submit_compose(state)
 		return true
 	end
-	if key.name == "tab" and m.action == "new_issue" then
-		m.focus = if m.focus == "title" then "body" else "title"
-		state.cx:frame({ { "focus", "layer.compose." .. m.focus } })
+	if key.name == "tab" then
+		if m.action == "new_issue" then
+			m.focus = if m.focus == "title" then "body" else "title"
+			state.cx:frame({ { "focus", "layer.compose." .. m.focus } })
+		elseif m.action == "review" then
+			m.review = cycle(REVIEWS, m.review, if key.shift then -1 else 1)
+			m.problem = nil
+		end
 		return true
 	end
 	if m.focus == "title" and key.name == "enter" then
@@ -639,15 +1062,15 @@ end
 
 local function key_confirm(state: any, key: any): boolean?
 	local c = state.confirm
-	local k = key.text or key.name
+	local ch = key.text or key.name
 	if key.name == "escape" then
 		state.confirm = nil
 	elseif key.name == "enter" then
 		run_confirm(state)
-	elseif c.kind == "merge" and (k == "1" or k == "2" or k == "3") then
-		c.method = ({ "squash", "merge", "rebase" })[tonumber(k)]
+	elseif c.kind == "merge" and (ch == "1" or ch == "2" or ch == "3") then
+		c.method = ({ "squash", "merge", "rebase" })[tonumber(ch)]
 		state.merge_method = c.method
-	elseif c.kind == "merge" and k == "d" then
+	elseif c.kind == "merge" and ch == "d" then
 		c.delete = not c.delete
 		state.delete_branch = c.delete
 	else
@@ -656,106 +1079,170 @@ local function key_confirm(state: any, key: any): boolean?
 	return true
 end
 
-local PAGE_KEYS = {
-	c = "comment",
-	a = "approve",
-	x = "changes",
-	m = "merge",
-	w = "ready",
-	f = "rerun_failed",
-	F = "rerun_all",
-	l = "log",
-}
+local function begin_search(state: any)
+	local L = state.lists[state.tab]
+	if not L or state.tab == "actions" then
+		return
+	end
+	state.search = { tab = state.tab, field = util.field(L.query) }
+	state.cx:frame({ { "focus", "main.view.bar.q.q" } })
+end
 
-local function key_page(state: any, key: any, k: string): boolean?
+local function apply_search(state: any)
+	local s = state.search
+	state.search = nil
+	state.cx:frame({ { "focus", nil } })
+	local L = state.lists[s.tab]
+	local q = util.trim(s.field.text)
+	if L.query ~= q then
+		L.query = q
+		L.rows, L.problem, L.sel = nil, nil, nil
+		load_list(state, s.tab)
+	end
+end
+
+local function key_search(state: any, key: any): boolean?
+	if key.name == "escape" then
+		state.search = nil
+		state.cx:frame({ { "focus", nil } })
+		return true
+	elseif key.name == "enter" then
+		apply_search(state)
+		return true
+	end
+	return util.field_key(state.search.field, key, false)
+end
+
+local SUBS = { "conversation", "commits", "checks", "files" }
+
+local PR_KEYS = { c = "comment", v = "review", a = "approve", x = "changes", m = "merge", w = "ready", l = "log" }
+local RUN_KEYS = { f = "rerun_failed", F = "rerun_all", l = "log" }
+
+local function key_page(state: any, key: any, ch: string): boolean?
 	local page = state.page
-	if key.name == "escape" or key.name == "backspace" or k == "h" then
-		act(state, "back")
-	elseif key.name == "tab" or k == "]" or k == "[" then
-		if page.kind == "pr" then
-			local step = if key.shift or k == "[" then -1 else 1
-			set_sub(state, cycle({ "conversation", "files", "checks" }, page.sub, step))
-		end
-	elseif key.name == "up" or k == "k" then
+	if key.name == "escape" or key.name == "backspace" or ch == "h" then
+		pop_page(state)
+	elseif key.name == "up" or ch == "k" then
 		move(state, -1)
-	elseif key.name == "down" or k == "j" then
+	elseif key.name == "down" or ch == "j" then
 		move(state, 1)
 	elseif key.name == "page_up" then
 		move(state, -10)
 	elseif key.name == "page_down" then
 		move(state, 10)
-	elseif key.name == "enter" then
-		if page.kind == "pr" and page.sub == "checks" and page.data then
-			open_check(state)
-		elseif page.kind == "run" then
-			load_log(state)
-		end
-	elseif k == "X" then
-		local d = page.data
-		if not d then
-			return true
-		end
-		if page.kind == "run" then
-			act(state, "cancel_run")
+	elseif page.kind == "inbox" then
+		local L = state.inbox
+		if key.name == "enter" then
+			open_row(state, L.sel)
+		elseif ch == "s" or ch == "S" then
+			set_inbox_filter(state, cycle(views.INBOX_FILTERS, L.filter, if ch == "S" then -1 else 1))
+		elseif ch == "m" then
+			for _, r in L.rows or {} do
+				if r.id == L.sel and r.unread and r.thread then
+					r.unread = false
+					state.unread = math.max(0, (state.unread or 1) - 1)
+					data.mark_read(r.thread, function() end)
+				end
+			end
+		elseif ch == "M" then
+			act(state, "mark_all")
 		else
-			act(state, if d.state == "OPEN" then "close" else "reopen")
+			return false
 		end
-	elseif k == "1" or k == "2" or k == "3" then
-		if page.kind == "pr" then
-			set_sub(state, ({ "conversation", "files", "checks" })[tonumber(k)])
+	elseif page.kind == "pr" then
+		if key.name == "tab" or ch == "]" or ch == "[" then
+			set_sub(state, cycle(SUBS, page.sub, if key.shift or ch == "[" then -1 else 1))
+		elseif ch == "1" or ch == "2" or ch == "3" or ch == "4" then
+			set_sub(state, SUBS[tonumber(ch)])
+		elseif key.name == "enter" then
+			if page.sub == "checks" then
+				act(state, "open_run")
+			elseif page.sub == "commits" then
+				open_row(state, page.commit)
+			end
+		elseif ch == "X" and page.data then
+			act(state, if page.data.state == "OPEN" then "close" else "reopen")
+		elseif PR_KEYS[ch] then
+			act(state, PR_KEYS[ch])
+		else
+			return false
 		end
-	elseif PAGE_KEYS[k] then
-		act(state, PAGE_KEYS[k])
+	elseif page.kind == "issue" then
+		if ch == "c" then
+			act(state, "comment")
+		elseif ch == "X" and page.data then
+			act(state, if page.data.state == "OPEN" then "close" else "reopen")
+		else
+			return false
+		end
+	elseif page.kind == "run" then
+		if key.name == "enter" then
+			act(state, "log")
+		elseif ch == "X" then
+			act(state, "cancel_run")
+		elseif RUN_KEYS[ch] then
+			act(state, RUN_KEYS[ch])
+		else
+			return false
+		end
 	else
 		return false
 	end
 	return true
 end
 
-local function key_list(state: any, key: any, k: string): boolean?
+local function key_repo_view(state: any, key: any, ch: string): boolean?
 	local tab = state.tab
-	if key.name == "tab" or k == "]" or k == "[" then
-		local step = if key.shift or k == "[" then -1 else 1
-		set_tab(state, cycle(views.TABS, tab, step))
-	elseif k == "1" or k == "2" or k == "3" or k == "4" then
-		set_tab(state, views.TABS[tonumber(k)])
-	elseif key.name == "up" or k == "k" then
+	if key.name == "tab" or ch == "]" or ch == "[" then
+		set_tab(state, cycle(views.TABS, tab, if key.shift or ch == "[" then -1 else 1))
+	elseif ch == "1" or ch == "2" or ch == "3" or ch == "4" then
+		set_tab(state, views.TABS[tonumber(ch)])
+	elseif key.name == "up" or ch == "k" then
 		move(state, -1)
-	elseif key.name == "down" or k == "j" then
+	elseif key.name == "down" or ch == "j" then
 		move(state, 1)
 	elseif key.name == "page_up" then
 		move(state, -10)
 	elseif key.name == "page_down" then
 		move(state, 10)
-	elseif key.name == "home" or k == "g" then
+	elseif key.name == "home" or ch == "g" then
 		move(state, -100000)
-	elseif key.name == "end" or k == "G" then
+	elseif key.name == "end" or ch == "G" then
 		move(state, 100000)
 	elseif key.name == "enter" then
-		open_row(state, selected_row(state))
-	elseif k == "s" or k == "S" then
-		local ids = {}
-		for _, f in views.FILTERS[tab] do
-			table.insert(ids, f[1])
+		if tab == "code" then
+			open_entry(state, state.code.sel)
+		else
+			open_row(state, state.lists[tab].sel)
 		end
-		set_filter(state, cycle(ids, state.lists[tab].filter, if k == "S" then -1 else 1))
-	elseif k == "n" and tab == "issues" then
+	elseif tab == "code" and (key.name == "backspace" or key.name == "escape" or ch == "h") then
+		return code_up(state)
+	elseif (tab == "issues" or tab == "pulls") and ch == "/" then
+		begin_search(state)
+	elseif (tab == "issues" or tab == "pulls") and (ch == "s" or ch == "S") then
+		local L = state.lists[tab]
+		set_list_state(state, tab, if L.state == "open" then "closed" else "open")
+	elseif tab == "issues" and ch == "n" then
 		act(state, "new_issue")
-	elseif k == "m" and tab == "inbox" then
-		local row = selected_row(state)
-		if row and row.thread and row.unread then
-			row.unread = false
-			data.mark_read(row.thread, function() end)
+	elseif (tab == "issues" or tab == "pulls") and ch == "L" then
+		load_more(state, tab)
+	elseif tab == "actions" and (ch == "s" or ch == "S") then
+		local L = state.lists.actions
+		set_actions_filter(state, nil, cycle({ "", "failure", "in_progress" }, L.status, if ch == "S" then -1 else 1))
+	elseif tab == "actions" and (ch == "w" or ch == "W") then
+		local L = state.lists.actions
+		local ids = { "" }
+		for _, w in L.workflows or {} do
+			table.insert(ids, w.id)
 		end
-	elseif k == "M" and tab == "inbox" then
-		act(state, "mark_all")
+		set_actions_filter(state, cycle(ids, L.workflow or "", if ch == "W" then -1 else 1), nil)
 	else
 		return false
 	end
 	return true
 end
 
--- Background refresh ---------------------------------------------------------
+-- Background refresh -------------------------------------------------------------------------
 
 local function tick(state: any)
 	if not alive(state) then
@@ -767,7 +1254,7 @@ local function tick(state: any)
 			return
 		end
 		state.ticks += 1
-		if not state.modal and not state.busy then
+		if not state.modal and not state.busy and not state.search then
 			local page = state.page
 			if page and page.data and not page.loading then
 				local d = page.data
@@ -776,8 +1263,11 @@ local function tick(state: any)
 				if busy_run or busy_pr then
 					load_page(state)
 				end
-			elseif not page and state.ticks % LIST_TICKS == 0 then
+			elseif not page and state.ticks % LIST_TICKS == 0 and state.tab ~= "code" then
 				load_list(state, state.tab)
+			end
+			if state.ticks % LIST_TICKS == 0 then
+				load_unread(state)
 			end
 			state.cx:render()
 		end
@@ -785,7 +1275,132 @@ local function tick(state: any)
 	end)
 end
 
--- The block -----------------------------------------------------------------
+-- Events ----------------------------------------------------------------------------------------
+
+local function ends(id: string, suffix: string): boolean
+	return string.sub(id, -#suffix) == suffix
+end
+
+local function on_select(state: any, id: string, item: any)
+	local page = state.page
+	item = tostring(item)
+	if id == "main.nav" then
+		set_tab(state, item)
+	elseif id == "main.sub" and page then
+		set_sub(state, item)
+	elseif ends(id, ".crumbs") then
+		state.code.file = nil
+		set_path(state, if item == "/" then "" else item)
+	elseif ends(id, ".workflows") then
+		set_actions_filter(state, string.match(item, "%.w(%d+)$") or "", nil)
+	elseif ends(id, ".status") then
+		set_actions_filter(state, nil, if item == "all" then "" else item)
+	elseif ends(id, ".filter") and page and page.kind == "inbox" then
+		set_inbox_filter(state, item)
+	elseif ends(id, ".checks") and page then
+		local c = string.match(item, "%.c(%d+)$")
+		if c and c ~= page.check then
+			page.check = c
+			load_check_job(state)
+		end
+	elseif ends(id, ".files") and page and page.data then
+		local i = tonumber(string.match(item, "%.f(%d+)$") or "")
+		local f = i and page.data.files[i]
+		if f then
+			page.file = f.path
+		end
+	elseif ends(id, ".jobs") and page and page.data then
+		local i = tonumber(string.match(item, "%.j(%d+)$") or "")
+		local j = i and page.data.jobs[i]
+		if j and j.id ~= page.job then
+			page.job = j.id
+			page.log = nil
+		end
+	elseif ends(id, ".method") and state.confirm then
+		state.confirm.method = item
+		state.merge_method = item
+	elseif ends(id, ".type") and state.modal and state.modal.action == "review" then
+		state.modal.review = item
+	elseif ends(id, ".recent") and state.modal and state.modal.kind == "repo" then
+		local i = tonumber(string.match(item, "%.r(%d+)$") or "")
+		local pick = i and state.modal.matches[i]
+		if pick then
+			state.modal = nil
+			set_repo(state, pick)
+		end
+	end
+end
+
+local function on_activate(state: any, id: string, item: any)
+	local page = state.page
+	item = tostring(item)
+	if page and ends(id, ".checks") then
+		act(state, "open_run")
+	elseif page and ends(id, ".jobs") then
+		on_select(state, id, item)
+		load_log(state)
+	end
+end
+
+local function on_action(state: any, ev: any, cx: any)
+	local name, value = ev.act, ev.value
+	if name == "pick" or name == "open" then
+		local id = tostring(value)
+		local page = state.page
+		if page and page.kind == "inbox" then
+			state.inbox.sel = id
+		elseif page and page.kind == "pr" then
+			page.commit = id
+		elseif not page and state.tab == "code" then
+			state.code.sel = id
+		elseif not page then
+			state.lists[state.tab].sel = id
+		end
+		if name == "open" then
+			open_row(state, id)
+		end
+	elseif name == "state" then
+		set_list_state(state, state.tab, tostring(value))
+	elseif name == "sub" and state.page then
+		set_sub(state, tostring(value))
+	elseif name == "cancel" then
+		state.modal = nil
+		state.confirm = nil
+	elseif name == "submit" then
+		submit_compose(state)
+	elseif name == "confirm" then
+		run_confirm(state)
+	elseif name == "toggle_delete" and state.confirm then
+		state.confirm.delete = not state.confirm.delete
+		state.delete_branch = state.confirm.delete
+	elseif name == "clear" then
+		local L = state.lists[state.tab]
+		state.search = nil
+		if L and L.query ~= "" then
+			L.query = ""
+			L.rows, L.problem, L.sel = nil, nil, nil
+			load_list(state, state.tab)
+		end
+	else
+		act(state, name)
+	end
+end
+
+local function on_change(state: any, id: string, value: any)
+	value = tostring(value)
+	if ends(id, ".branch") then
+		local code = state.code
+		if value ~= code.ref then
+			code.ref = value
+			code.file, code.entries, code.details, code.problem, code.sel = nil, nil, nil, nil, nil
+			load_code(state)
+		end
+	elseif ends(id, ".method") then
+		state.merge_method = value
+	end
+end
+
+-- The block ------------------------------------------------------------------------------------
 
 tern.block.define("app", {
 	font = "sans",
@@ -797,25 +1412,30 @@ tern.block.define("app", {
 			previous.timer:cancel()
 		end
 		saved = if type(saved) == "table" then saved else {}
-		local state = {
+		local state
+		state = {
 			cx = cx,
+			redraw = function()
+				if alive(state) then
+					cx:render()
+				end
+			end,
 			seq = 0,
 			req = {},
 			ticks = 0,
 			repo = nil,
-			repo_problem = nil,
+			info = nil,
 			recent = if type(saved.recent) == "table" then saved.recent else {},
-			tab = if type(saved.tab) == "string" and table.find(views.TABS, saved.tab) then saved.tab else "pulls",
-			lists = {
-				inbox = new_list("unread"),
-				pulls = new_list("open"),
-				issues = new_list("open"),
-				actions = new_list("all"),
-			},
-			sel = {},
+			tab = if type(saved.tab) == "string" and table.find(views.TABS, saved.tab) then saved.tab else "code",
+			code = new_code(),
+			lists = new_lists(),
+			inbox = { filter = "unread", rows = nil, problem = nil, sel = nil },
+			unread = nil,
+			pages = {},
 			page = nil,
 			modal = nil,
 			confirm = nil,
+			search = nil,
 			busy = nil,
 			merge_method = if saved.merge_method == "merge" or saved.merge_method == "rebase" then saved.merge_method else "squash",
 			delete_branch = saved.delete_branch ~= false,
@@ -823,40 +1443,30 @@ tern.block.define("app", {
 		running[cx.pane] = state
 
 		-- The repository: an OWNER/NAME argument, the last one shown, or the
-		-- folder the block opened in.
+		-- repository of the folder the block opened in.
 		local arg = args[1]
 		local dir = args[2] or cx.cwd
-		if type(arg) == "string" and string.match(arg, "^[%w%-%._]+/[%w%-%._]+$") then
-			state.repo = arg
+		if type(arg) == "string" and string.match(arg, REPO_PATTERN) then
+			set_repo(state, arg)
 		elseif type(saved.repo) == "string" then
-			state.repo = saved.repo
-		elseif type(arg) == "string" and arg ~= "" then
-			dir = arg
-		end
-		if state.repo then
-			remember(state, state.repo)
-			load_list(state, state.tab)
-		elseif dir then
-			state.resolving = true
-			data.repo_of(dir, guard(state, "repo", function(repo, problem)
-				state.resolving = false
-				if repo then
-					state.repo = repo
-					remember(state, repo)
-					load_list(state, state.tab)
-				else
-					state.repo_problem = { text = "This folder is not a GitHub repository.", detail = problem and problem.text }
-					state.tab = "inbox"
-					load_list(state, "inbox")
-				end
-			end))
+			set_repo(state, saved.repo)
 		else
-			state.tab = "inbox"
-			load_list(state, "inbox")
+			if type(arg) == "string" and arg ~= "" then
+				dir = arg
+			end
+			if dir then
+				state.resolving = true
+				data.repo_of(dir, guard(state, "resolve", function(repo, problem)
+					state.resolving = false
+					if repo then
+						set_repo(state, repo)
+					else
+						state.repo_problem = { text = "This folder is not a GitHub repository. Press p to pick one.", detail = problem and problem.text }
+					end
+				end))
+			end
 		end
-		if state.tab ~= "inbox" then
-			load_list(state, "inbox")
-		end
+		load_unread(state)
 		tick(state)
 		return state
 	end,
@@ -864,8 +1474,10 @@ tern.block.define("app", {
 	title = function(state)
 		local page = state.page
 		if page then
-			if page.kind == "run" then
-				return "Run " .. (if page.data then page.data.workflow else page.id)
+			if page.kind == "inbox" then
+				return "Notifications"
+			elseif page.kind == "run" then
+				return "Run · " .. (if page.data then page.data.workflow else page.id)
 			end
 			return (if page.kind == "pr" then "PR #" else "Issue #") .. page.number
 		end
@@ -883,6 +1495,9 @@ tern.block.define("app", {
 			end
 			return key_compose(state, key)
 		end
+		if state.search then
+			return key_search(state, key)
+		end
 		if state.confirm then
 			local used = key_confirm(state, key)
 			if used ~= false then
@@ -892,121 +1507,64 @@ tern.block.define("app", {
 		if key.ctrl or key.meta or key.alt then
 			return false
 		end
-		local k = key.text or key.name
-		if k == "r" then
+		local ch = key.text or key.name
+		if ch == "r" then
 			act(state, "refresh")
 			return true
-		elseif k == "o" then
+		elseif ch == "o" then
 			act(state, "browser")
 			return false
-		elseif k == "p" then
+		elseif ch == "p" then
 			act(state, "repo")
+			return true
+		elseif ch == "i" then
+			act(state, "inbox")
 			return true
 		end
 		if state.page then
-			return key_page(state, key, k)
+			return key_page(state, key, ch)
 		end
-		return key_list(state, key, k)
+		return key_repo_view(state, key, ch)
 	end,
 
 	event = function(state, ev, cx)
 		local id = if type(ev.id) == "string" then ev.id else ""
-		local function at(suffix: string): boolean
-			return string.sub(id, -#suffix) == suffix
-		end
-		if ev.ev == "edit" and state.modal then
+		if ev.ev == "edit" then
 			local m = state.modal
-			local f
-			if m.kind == "repo" then
-				f = m.query
-			elseif at(".title") then
-				f, m.focus = m.title, "title"
-			else
-				f, m.focus = m.body, "body"
-			end
-			if util.field_edit(f, ev) and m.kind == "repo" then
-				repo_matches(state)
+			if m then
+				local f
+				if m.kind == "repo" then
+					f = m.query
+				elseif ends(id, ".title") then
+					f, m.focus = m.title, "title"
+				else
+					f, m.focus = m.body, "body"
+				end
+				if util.field_edit(f, ev) and m.kind == "repo" then
+					repo_matches(state)
+				end
+			elseif state.search then
+				util.field_edit(state.search.field, ev)
 			end
 			return
 		end
-		if ev.ev == "focus" and state.modal and state.modal.kind == "compose" then
-			state.modal.focus = if at(".title") then "title" else "body"
-			cx:frame({ { "focus", id } })
+		if ev.ev == "focus" then
+			if state.modal and state.modal.kind == "compose" then
+				state.modal.focus = if ends(id, ".title") then "title" else "body"
+				cx:frame({ { "focus", id } })
+			elseif not state.modal and ends(id, ".bar.q.q") then
+				begin_search(state)
+			end
 			return
 		end
 		if ev.ev == "select" then
-			if id == "main.nav" then
-				set_tab(state, ev.item)
-			elseif at(".filter") then
-				set_filter(state, ev.item)
-			elseif id == "main.sub" then
-				set_sub(state, ev.item)
-			elseif at(".method") and state.confirm then
-				state.confirm.method = ev.item
-				state.merge_method = ev.item
-			elseif state.page and at(".files") then
-				state.page.file = ev.item
-			elseif state.page and id == "main.view" and state.page.sub == "checks" then
-				state.page.check = ev.item
-			elseif state.page and at(".jobs") then
-				if state.page.job ~= ev.item then
-					state.page.job = ev.item
-					state.page.log, state.page.log_problem, state.page.log_loading = nil, nil, false
-				end
-			elseif at(".recent") and state.modal then
-				local i = tonumber(string.match(tostring(ev.item), "%.r(%d+)$"))
-				local pick = i and state.modal.matches[i]
-				if pick then
-					state.modal = nil
-					set_repo(state, pick)
-				end
-			elseif not state.page and state.lists[state.tab] then
-				state.sel[state.tab] = ev.item
-			end
-			return
-		end
-		if ev.ev == "activate" then
-			if state.page then
-				if state.page.sub == "checks" and id == "main.view" then
-					state.page.check = ev.item
-					open_check(state)
-				elseif at(".jobs") then
-					state.page.job = ev.item
-					load_log(state)
-				end
-			else
-				state.sel[state.tab] = ev.item
-				open_row(state, selected_row(state))
-			end
-			return
-		end
-		if ev.ev == "action" then
-			local name = ev.act
-			if name == "cancel" then
-				state.modal = nil
-				state.confirm = nil
-			elseif name == "submit" then
-				submit_compose(state)
-			elseif name == "confirm" then
-				run_confirm(state)
-			elseif name == "toggle_delete" and state.confirm then
-				state.confirm.delete = not state.confirm.delete
-				state.delete_branch = state.confirm.delete
-			elseif (name == "browser" or name == "copy_url" or name == "mark_read") and ev.item and not state.page then
-				state.sel[state.tab] = ev.item
-				local row = selected_row(state)
-				if row and name == "browser" then
-					cx:open(row.url)
-				elseif row and name == "copy_url" then
-					cx:copy(row.url)
-					cx:toast("info", "Link copied")
-				elseif row and name == "mark_read" and row.thread then
-					row.unread = false
-					data.mark_read(row.thread, function() end)
-				end
-			else
-				act(state, name)
-			end
+			on_select(state, id, ev.item)
+		elseif ev.ev == "activate" then
+			on_activate(state, id, ev.item)
+		elseif ev.ev == "change" then
+			on_change(state, id, ev.value)
+		elseif ev.ev == "action" then
+			on_action(state, ev, cx)
 		end
 	end,
 

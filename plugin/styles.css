@@ -1,0 +1,80 @@
+/* GitHub block: the boxed lists and rows GitHub draws, in Tern's tokens. */
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.box'] {
+	border: 1px solid var(--l2);
+	border-radius: var(--r-card);
+	overflow: hidden;
+	gap: 0;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.boxhead'] {
+	background: var(--l1);
+	padding: 8px 14px;
+	min-height: 40px;
+	border-bottom: 1px solid var(--l2);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.box'] > *,
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.comment'] > *,
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.add'] > * {
+	align-self: stretch;
+	box-sizing: border-box;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role^='gh.row'] {
+	padding: 8px 14px;
+	gap: 10px;
+	border-bottom: 1px solid var(--l2);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role^='gh.row']:last-child {
+	border-bottom: none;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role^='gh.row']:hover {
+	background: var(--l1);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.row.sel'],
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.row.sel']:hover {
+	background: var(--sf-sel, rgb(from var(--accent) r g b / 10%));
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.comment'] {
+	border: 1px solid var(--l2);
+	border-radius: var(--r-card);
+	overflow: hidden;
+	gap: 0;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.comment.head'] {
+	background: var(--l1);
+	padding: 6px 14px;
+	border-bottom: 1px solid var(--l2);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.comment.body'] {
+	padding: 10px 14px;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.btn'] {
+	border: 1px solid var(--l2);
+	border-radius: var(--r-ctl);
+	padding: 2px 10px;
+	background: var(--l1);
+	white-space: nowrap;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.btn']:hover {
+	background: var(--l2);
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.side'] {
+	gap: 14px;
+}
+
+.sf-main[data-surface='plugin.github.app'] [data-role='gh.sidehead'] {
+	border-bottom: 1px solid var(--l2);
+	padding-bottom: 6px;
+}

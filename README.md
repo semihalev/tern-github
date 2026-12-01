@@ -1,6 +1,6 @@
 # tern-github
 
-GitHub in a [Tern](https://stencil.so/tern) pane: your inbox across repositories, and a repository's pull requests, issues and Actions runs, with reviews, merges, comments and re-runs done in place. It is a plugin block drawn from Tern's own kinds, so it follows your theme and works in every Tern window, the web client and the iPhone app.
+GitHub in a [Tern](https://stencil.so/tern) pane, laid out the way github.com lays it out: a repository's Code, Issues, Pull requests and Actions tabs, the pages they open, and your notifications. Reviews, merges, comments and re-runs happen in place. It is a plugin block drawn from Tern's own kinds with GitHub's Octicons and real avatars, so it follows your theme and works in every Tern window, the web client and the iPhone app.
 
 Everything goes through the [GitHub CLI](https://cli.github.com) on the machine that runs your panes. The plugin never sees a token: `gh` keeps it.
 
@@ -14,35 +14,38 @@ tern plugin install github.com/semihalev/tern-github/plugin
 
 Open it from the command palette with **GitHub: open beside** (`alt+shift+cmd+g`), **GitHub: open in a new tab** or **New GitHub block**. It shows the repository of the focused pane's folder; `p` switches to another one.
 
-## What it does
+## What it shows
 
-- **Inbox**: unread notifications across your repositories, pull requests waiting for your review, your own open pull requests, or every notification. Opening a pull request or an issue marks it read and shows it here; other kinds open in the browser. `m` marks one read, `shift+m` all.
-- **Pull requests**: open, merged, closed or all, with each open one's checks and review state. A pull request shows its description, reviews and comments, its files with a highlighted diff per file, and its checks. Comment, approve, request changes, mark a draft ready, close or reopen, and merge (squash, merge commit or rebase, deleting the branch or not) after a confirm strip.
-- **Issues**: open, closed or all, with labels. An issue shows its description and comments; comment, close and reopen it, or create a new one.
-- **Actions**: workflow runs (all, failed or in progress). A run shows its jobs and each job's steps; `l` or Enter loads the job's log (its failed steps when the job failed, else all of it, the last 400 lines) with its colors. Re-run failed jobs, re-run every job, or cancel a run in progress. A check on a pull request opens its run at that job.
-- An open page with checks or a run in progress refreshes every 20 seconds; the list in view every two minutes.
+- **Head**: `owner / name` with its visibility, your unread notifications (Inbox), forks, and stars (click to star or unstar). The tabs carry the open issue and pull request counts.
+- **Code**: a branch picker, the branch and tag counts, the latest commit with its checks, the files with each one's latest commit and age, the README, and the About box (description, website, topics, license, stars, watchers, forks, latest release). Folders open in place with a path trail; files open with line numbers and highlighting, Markdown rendered.
+- **Issues** and **Pull requests**: GitHub's list, open or closed, with state icons, label chips, check results, review state, assignees and comment counts, 50 at a time with Load more. `/` filters with GitHub search syntax (`label:bug author:@me sort:updated-desc`).
+- **A pull request**: its state, branches and commit count; Conversation (the description, comments, reviews, the merge box with checks, review and conflict state, Squash and merge / merge commit / rebase), Commits by day, Checks (each check's job steps and log beside the list), and Files changed (a file list beside each file's diff). Sidebar: reviewers with their verdicts, assignees, labels, milestone. Review changes opens Comment / Approve / Request changes.
+- **An issue**: description, comments, close or reopen, comment, and the same sidebar. New issue from the Issues tab.
+- **Actions**: runs of all workflows or one (sidebar), all, failed or in progress, each with what triggered it, its branch, age and duration. A run shows its jobs beside the selected job's steps and log (failed steps when it failed, else all of it, the last 400 lines, in color); re-run failed jobs, re-run all, or cancel.
+- **Notifications** (`i`): unread, review requested, your pull requests, or all. Opening a pull request or issue marks it read and shows it here.
 
-Markdown from GitHub is shown without Run buttons on its code blocks.
+An open pull request whose checks are running, or a run in progress, refreshes every 20 seconds; the list in view and the unread count every two minutes. Markdown from GitHub shows shortcodes as emoji and offers no Run buttons on its code blocks.
 
 ## Keys
 
-| Key | Lists | Pages |
+| Key | Repository | Pages |
 | --- | --- | --- |
-| `tab`, `shift+tab`, `1`-`4` | switch view | switch section (pull request) |
-| `↑` `↓`, `j` `k` | select | select a file, check or job |
+| `1`-`4`, `tab`, `shift+tab` | Code, Issues, Pull requests, Actions | a pull request's sections |
+| `↑` `↓`, `j` `k` | select | select a commit, check, file or job |
 | `enter` | open | open a check's run, load a job's log |
-| `s` | next filter | |
+| `backspace`, `esc` | up a folder (Code) | back |
+| `/`, `s`, `shift+l` | filter, open/closed, load more | |
 | `n` | new issue | |
-| `c`, `a`, `x` | | comment, approve, request changes |
-| `m` | mark read (inbox) | merge |
+| `s`, `w` | status, workflow (Actions) | |
+| `c`, `v`, `a`, `x` | | comment, review, approve, request changes |
+| `m`, `w` | | merge, mark ready |
 | `shift+x` | | close or reopen; cancel a run |
-| `f`, `shift+f` | | re-run failed jobs, every job |
-| `o` | open in the browser | open in the browser |
-| `p` | switch repository | |
-| `r` | refresh | refresh |
-| `esc` | | back |
+| `f`, `shift+f`, `l` | | re-run failed jobs, every job; load the log |
+| `i` | notifications | |
+| `o` | open on GitHub | open on GitHub |
+| `p`, `r` | switch repository, refresh | refresh |
 
-In a comment box `ctrl+enter` (or `cmd+enter`) sends and `esc` cancels.
+In a comment box `ctrl+enter` (or `cmd+enter`) sends, `tab` switches the review type, and `esc` cancels.
 
 ## License
 

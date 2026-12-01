@@ -106,4 +106,29 @@ function M.json(args: { string }, opts: any, done: (any, Problem?) -> ())
 	end)
 end
 
+-- Runs a GraphQL query; `vars` are strings (`-f`) unless numbers or
+-- booleans (`-F`). `done` gets the `data` object.
+function M.graphql(query: string, vars: { [string]: any }, done: (any, Problem?) -> ())
+	local args = { "api", "graphql", "-f", "query=" .. query }
+	for k, v in vars do
+		if v ~= nil then
+			table.insert(args, if type(v) == "string" then "-f" else "-F")
+			table.insert(args, k .. "=" .. tostring(v))
+		end
+	end
+	M.json(args, nil, function(data, problem)
+		if problem then
+			return done(nil, problem)
+		end
+		if type(data) ~= "table" or type(data.data) ~= "table" then
+			local message = "GitHub answered without data."
+			if type(data) == "table" and type(data.errors) == "table" and type(data.errors[1]) == "table" then
+				message = util.str(data.errors[1].message)
+			end
+			return done(nil, { kind = "failed", text = message })
+		end
+		done(data.data, nil)
+	end)
+end
+
 return M
